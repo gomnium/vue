@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"], "strict": true,
+    "isolatedModules": true, "verbatimModuleSyntax": true, "skipLibCheck": true,
+    "allowImportingTsExtensions": true, "noEmit": true,
+    "types": ["node", "vite/client"], "paths": {"@gomnium/vue": ["./src/index.ts"]}
+  },
+  "include": ["src", "tests", "*.config.ts"]
+}
