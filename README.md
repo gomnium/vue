@@ -128,7 +128,3 @@ The transport and projection helpers are plain ES modules, available from `@gomn
 ## Version 0.2 scope
 
 The implementation targets local Gomnium revision `716a36b` and skeleton revision `06e3677`. It provides the built-in local account flow and column quick filters used by the skeleton. Applications supply additional login providers, compound filter UIs, custom action handlers, and translations as needed. The legacy gofer-vue interface is a design reference. Its component and router APIs are independent of this package.
-
-## Keeping the skeleton in sync
-
-When the public API changes, build this package and run the frontend tests in the sibling skeleton checkout. Pin the reviewed library commit in the skeleton’s CI configuration.
