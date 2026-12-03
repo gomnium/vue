@@ -33,7 +33,7 @@ export function createGomniumLocale(load: PublicationLoader, base: URL, storageK
   const installed = shallowRef<Publication>()
   const busy = ref(false), error = ref(false)
   let request: AbortController | undefined
-  async function select(tag?: string) {
+  async function select(tag?: string, remember = true) {
     request?.abort()
     const current = new AbortController()
     request = current
@@ -41,15 +41,17 @@ export function createGomniumLocale(load: PublicationLoader, base: URL, storageK
     error.value = false
     try {
       let saved: string | null = null
-      try { saved = localStorage.getItem(storageKey) } catch { /* storage is optional */ }
+      try { if (remember) saved = localStorage.getItem(storageKey) } catch { /* storage is optional */ }
       const preferences = [...(saved ? [saved] : []), ...navigator.languages]
-      const next = await load(base, tag ?? ((tags, def) => matchLanguage(tags, preferences, def)), {
+      const selection = tag && remember ? tag : (tags: string[], fallback: string) =>
+        matchLanguage(tags, tag ? [tag, ...preferences] : preferences, fallback)
+      const next = await load(base, selection, {
         signal: current.signal, previousRevision: installed.value?.manifest.revision
       })
       if (current.signal.aborted) return
       installed.value = next
       document.documentElement.lang = next.catalog.language
-      if (tag) {
+      if (tag && remember) {
         try { localStorage.setItem(storageKey, next.catalog.language) } catch { /* private browsing */ }
       }
     } catch {

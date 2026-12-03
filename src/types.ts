@@ -44,6 +44,7 @@ export interface GridField {
   disabled?: boolean
   sortable?: boolean
   filterable?: boolean
+  showQuickFilter?: boolean
   filterOperators?: string[]
   sortDirections?: Direction[]
   choices?: { value: string; labelKey?: string }[]
@@ -90,6 +91,8 @@ export interface GridSchema {
     subtitle?: string; subtitleKey?: string; help?: string; helpKey?: string; emptyKey?: string
     pageSize: number; allowedPageSizes: number[]
     rowActionsPosition?: 'left' | 'right'
+    stripedRows?: boolean
+    quickFiltersAlwaysVisible?: boolean
     rowActions: boolean; rowSelection: boolean; pagination: boolean; filtering: boolean
     quickSearch: boolean; showTitle: boolean; showDescription: boolean
   }
@@ -107,7 +110,9 @@ export interface GridPage {
   applied?: GridQuery; columns?: string[]; rows: GridRow[]; actions?: GridAction[]; pagination: Pagination
 }
 export interface OptionPage { options: Option[]; pagination: Pagination }
-export interface Session { user: { id: string }; permissions: string[]; applications?: { id: string; api: number }[] }
+export type DateFormat = 'locale' | 'dd.MM.yyyy' | 'yyyy-MM-dd' | 'dd/MM/yyyy' | 'MM/dd/yyyy'
+export interface Preferences { language: string; dateFormat: DateFormat }
+export interface Session { preferences?: Preferences; user: { id: string }; permissions: string[]; applications?: { id: string; api: number }[] }
 export interface Credentials { identifier: string; password: string }
 export interface RequestOptions { signal?: AbortSignal; method?: string; body?: unknown }
 export interface ClientOptions {
@@ -139,7 +144,9 @@ export type PrepareForm = (context: FormContext) => PreparedForm | Promise<Prepa
 export type BeforeSave = (body: Values, editor: EditorState) => Values | Promise<Values>
 export type ActionHandler = (context: ActionContext) => void | Promise<void>
 
+export interface NavigationBadge { count:number; color: 'error' | 'warning' }
 export interface NavigationItem {
+  badge?: NavigationBadge
   type?: 'item'
   id: string
   title: string

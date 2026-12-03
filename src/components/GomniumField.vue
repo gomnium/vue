@@ -2,6 +2,7 @@
 import { useTranslate } from '../locale.js'
 import { computed, ref } from 'vue'
 import { VCheckbox, VSelect, VTextarea, VTextField } from 'vuetify/components'
+import GridTemporalInput from './GridTemporalInput.vue'
 import RelationSelect from './RelationSelect.vue'
 import type { Component } from 'vue'
 import type { FieldType, GridField, GridSource, OptionValue } from '../types.js'
@@ -65,6 +66,7 @@ const inputValue = computed(() => {
   <VSelect v-else-if="field.type === 'boolean'" v-bind="bind" :items="[{ title: t('ui.yes', 'Yes'), value: true }, { title: t('ui.no', 'No'), value: false }]" clearable :model-value="typeof modelValue === 'boolean' ? modelValue : null" @update:model-value="set" />
   <VTextarea v-else-if="field.type === 'json'" v-bind="bind" :rules="[jsonRule]" :model-value="jsonText" @update:model-value="setJSON" />
   <VTextarea v-else-if="field.type === 'text'" v-bind="bind" :maxlength="field.maxLength" :model-value="inputValue" @update:model-value="set" />
+  <GridTemporalInput v-else-if="['date','datetime','time'].includes(field.type)" v-bind="bind" :type="field.type" :model-value="inputValue" @update:model-value="set" />
   <VTextField v-else v-bind="bind" :type="inputType" :min="field.min" :max="field.max"
     :minlength="field.minLength" :maxlength="field.maxLength" :pattern="field.pattern"
     :step="field.type === 'integer' ? 1 : 'any'" :inputmode="field.type === 'decimal' ? 'decimal' : undefined"

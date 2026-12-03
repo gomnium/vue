@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useGomniumNotifications } from '../notifications.js'
 import { useTranslate } from '../locale.js'
 import { computed, ref } from 'vue'
 import { VAlert, VBtn, VTextField } from 'vuetify/components'
@@ -6,6 +7,7 @@ import type { Client, LoginProvider, Session } from '../types.js'
 import { ApiError, messageOf } from '../core.js'
 
 const t = useTranslate()
+const toast = useGomniumNotifications()
 const props = withDefaults(defineProps<{
   login?: Client['login']
   brand?: string
@@ -32,6 +34,7 @@ async function submit() {
     emit('authenticated', session)
   } catch (e) {
     error.value = e instanceof ApiError && e.status === 401 ? t('ui.bad_login', 'Check your identifier and password.') : messageOf(e)
+    toast?.error(error.value)
   } finally {
     password.value = ''
     busy.value = false

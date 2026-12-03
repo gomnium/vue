@@ -41,3 +41,16 @@ test('a section heading alone does not create a rail entry', () => {
   assert.deepEqual(host.applications.value, [])
   assert.equal(host.current.value, undefined)
 })
+
+test('custom entries can select only registered pages visible in this session', () => {
+  const session = shallowRef<Session>({user:{id:'user'}, permissions:[], applications:[{id:'mail',api:1}]})
+  const shortcuts = shallowRef([
+    {id:'a',title:'Inbox',target:'mail/detail'},
+    {id:'b',title:'Restricted',target:'directory/detail'}
+  ])
+  const host=useApplicationHost([plugin('mail'),plugin('directory')],session,()=>'',shortcuts)
+  assert.deepEqual(host.pageKeys.value,['mail/home','mail/detail'])
+  assert.deepEqual(host.applications.value[0].items.map(i=>i.id),['mail/home','mail/group','mail/shortcut/a'])
+  host.select('mail/shortcut/a')
+  assert.equal(host.current.value?.page,'detail')
+})

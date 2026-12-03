@@ -12,3 +12,8 @@ export { default as GomniumLanguageMenu } from './components/GomniumLanguageMenu
 export { default as GomniumAccountMenu } from './components/GomniumAccountMenu.vue'
 export { default as GomniumConfirmDialog } from './components/GomniumConfirmDialog.vue'
 export * from './applications.js'
+export * from './notifications.js'
+export { default as GomniumToasts } from './components/GomniumToasts.vue'
+export { default as GomniumDialog } from './components/GomniumDialog.vue'
+export { default as GomniumRefreshButton } from './components/GomniumRefreshButton.vue'
+export * from './preferences.js'

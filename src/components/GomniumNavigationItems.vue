@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, useId } from 'vue'
-import { VIcon, VListItem } from 'vuetify/components'
+import { VBadge, VIcon, VListItem } from 'vuetify/components'
 import type { NavigationEntry } from '../types.js'
 
 defineProps<{ items: NavigationEntry[]; active?: string; rail: boolean }>()
@@ -27,8 +27,12 @@ function toggle(id: string) {
         <GomniumNavigationItems :items="item.children" :active="active" :rail="rail" @select="emit('select', $event)" />
       </div>
     </template>
-    <VListItem v-else tag="button" :title="item.title" :aria-label="item.title" :prepend-icon="item.icon"
-      :active="active === item.id" color="primary" :aria-current="active === item.id ? 'page' : undefined" @click="emit('select', item.id)" />
+    <VListItem v-else tag="button" :title="item.title" :aria-label="item.badge?.count ? item.title + ' (' + item.badge.count + ')' : item.title" :prepend-icon="item.icon"
+      :active="active === item.id" color="primary" :aria-current="active === item.id ? 'page' : undefined" @click="emit('select', item.id)">
+      <template v-if="item.badge && item.badge.count > 0" #append>
+        <VBadge inline :color="item.badge.color" :content="item.badge.count" />
+      </template>
+    </VListItem>
   </template>
 </template>
 <style scoped>
