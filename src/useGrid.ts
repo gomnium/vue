@@ -10,14 +10,14 @@ export function useGrid(source: GridSource) {
   let pending: AbortController | undefined
   onScopeDispose(() => pending?.abort())
 
-  async function load(changes: GridQuery = {}, fresh = false): Promise<void> {
+  async function load(changes: GridQuery = {}, fresh = false, background = false): Promise<void> {
     pending?.abort()
     const controller = new AbortController()
     pending = controller
     const { signal } = controller
     busy.value = true
     error.value = ''
-    page.value = null
+    if (!background) page.value = null
     try {
       if (fresh || !schema.value) {
         projected.value = []

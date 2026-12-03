@@ -11,6 +11,9 @@ export interface EditorSlots {
   [field: `field-${string}`]: Slot<FieldScope> | undefined
 }
 export interface GridSlots extends EditorSlots {
+  'heading-actions'?: Slot
+  'primary-actions'?: Slot
+  summary?: Slot<{ schema: GridSchema }>
   heading?: Slot<{ schema: GridSchema }>
   toolbar?: Slot<{ schema: GridSchema; query: GridQuery; reload(changes?: GridQuery, fresh?: boolean): Promise<void> }>
   pagination?: Slot<{ page: GridPage; schema: GridSchema; reload(changes?: GridQuery): Promise<void> }>

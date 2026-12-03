@@ -1,11 +1,15 @@
 <script setup lang="ts">
+import { useGomniumDateFormat } from '../preferences.js'
 import { useTranslate } from '../locale.js'
-import { computed, onMounted, onScopeDispose, ref, shallowRef, useId, watch, h } from 'vue'
-import { VAlert, VBtn, VCard, VCheckboxBtn, VDialog, VProgressLinear, VTable } from 'vuetify/components'
+import { computed, onMounted, onScopeDispose, ref, shallowRef, watch, h } from 'vue'
+import { VAlert, VBtn, VCheckboxBtn, VProgressLinear, VDataTableServer, VCard, VTextField } from 'vuetify/components'
 import { actionsFor, displayValue, formFields, maxSortFields, nextSort, messageOf } from '../core.js'
 import { useGrid } from '../useGrid.js'
 import GomniumConfirmDialog from './GomniumConfirmDialog.vue'
+import GomniumRefreshButton from './GomniumRefreshButton.vue'
 import GridPagination from './GridPagination.vue'
+import GomniumDialog from './GomniumDialog.vue'
+import { useGomniumNotifications } from '../notifications.js'
 import GomniumEditor from './GomniumEditor.vue'
 import QuickFilterField from './QuickFilterField.vue'
 import { quickControl, quickExpression, type QuickFilterInput } from '../quickFilters.js'
@@ -15,15 +19,18 @@ import type { GridSlots } from '../slots.js'
 import type { ActionContext, ActionHandler, BeforeSave, EditMode, EditorState, Filter, GridAction, GridField, GridQuery, GridRow, GridSource, PrepareForm, Values } from '../types.js'
 
 const t = useTranslate()
+const formatDate = useGomniumDateFormat()
 const props = defineProps<{
   rowActionsPosition?: 'left' | 'right'
+  showRefresh?: boolean
+  pauseRefresh?: boolean
   source: GridSource; panel?: boolean; detailRoute?: string; prepareForm?: PrepareForm; beforeSave?: BeforeSave
   deleteMessage?: (row: GridRow) => string
   handlers?: Record<string, ActionHandler>; renderers?: Record<string, Component>
   label?: (key: string | undefined, fallback: string) => string
 }>()
 const label = (key: string | undefined, fallback: string) => props.label?.(key, fallback) ?? t(key, fallback)
-const emit = defineEmits<{ saved: [mode: EditMode]; deleted: [row: GridRow]; action: [context: ActionContext] }>()
+const emit = defineEmits<{ saved: [mode: EditMode]; deleted: [row: GridRow]; refreshed: []; action: [context: ActionContext] }>()
 const slots = defineSlots<GridSlots>()
 type Dialog = EditorState | { kind: 'details'; action: GridAction; record: Values; row?: GridRow } |
   { kind: 'confirm'; action: GridAction; row?: GridRow }
@@ -36,14 +43,29 @@ async function reload(changes: GridQuery = {}, fresh = false) {
   selected.value = []
   await load(changes, fresh)
 }
+const search = ref('')
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+onScopeDispose(() => clearTimeout(searchTimer))
+function searchRows(value: string | null) {
+  search.value = value || ''
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => reload({page:1, q:search.value}), 300)
+}
+const filterOutline = 'svg:M15,19.88C15.04,20.18 14.94,20.5 14.71,20.71C14.32,21.1 13.69,21.1 13.3,20.71L9.29,16.7C9.06,16.47 8.96,16.16 9,15.87V10.75L4.21,4.62C3.87,4.19 3.95,3.56 4.38,3.22C4.57,3.08 4.78,3 5,3V3H19V3C19.22,3 19.43,3.08 19.62,3.22C20.05,3.56 20.13,4.19 19.79,4.62L15,10.75V19.88M7.04,5L11,10.06V15.58L13,17.58V10.05L16.96,5H7.04Z'
+const filterRemove = 'svg:M14.73,20.83L17.58,18L14.73,15.17L16.15,13.76L19,16.57L21.8,13.76L23.22,15.17L20.41,18L23.22,20.83L21.8,22.24L19,19.4L16.15,22.24L14.73,20.83M13,19.88C13.04,20.18 12.94,20.5 12.71,20.71C12.32,21.1 11.69,21.1 11.3,20.71L7.29,16.7C7.06,16.47 6.96,16.16 7,15.87V10.75L2.21,4.62C1.87,4.19 1.95,3.56 2.38,3.22C2.57,3.08 2.78,3 3,3V3H17V3C17.22,3 17.43,3.08 17.62,3.22C18.05,3.56 18.13,4.19 17.79,4.62L13,10.75V19.88M5.04,5L9,10.06V15.58L11,17.58V10.05L14.96,5H5.04Z'
 const showQuick = ref(false)
 const quickInputs = ref<Record<string, QuickFilterInput>>({})
+const filterButtonLabel = computed(() => showQuick.value || schema.value?.grid.quickFiltersAlwaysVisible
+  ? t('ui.clear_filters', 'Clear quick filters') : t('ui.quick_filter', 'Quick filter'))
+const pinnedQuick = computed(() => headers.value.some(f => f.showQuickFilter && quickControl(f)))
 const advancedFilter = shallowRef<Filter>()
 const quickError = ref('')
 let filterTimer: ReturnType<typeof setTimeout> | undefined
 onScopeDispose(() => clearTimeout(filterTimer))
 watch(schema, () => {
   clearTimeout(filterTimer)
+  clearTimeout(searchTimer)
+  search.value = ''
   quickInputs.value = {}
   advancedFilter.value = undefined
   quickError.value = ''
@@ -79,15 +101,29 @@ function applyAdvanced(filter?: Filter) {
   advancedFilter.value = filter
   applyFilters()
 }
-function clearQuick() {
+function toggleQuick() {
+  if (!schema.value?.grid.quickFiltersAlwaysVisible) {
+    showQuick.value = !showQuick.value
+    if (showQuick.value) return
+  }
+  if (!Object.keys(quickInputs.value).length) return
   quickInputs.value = {}
   applyFilters()
 }
 onMounted(() => reload({}, true))
-defineExpose({ reload, schema, page })
+async function refresh() {
+  await load({}, false, true)
+  if (!error.value) emit('refreshed')
+}
+defineExpose({ reload, refresh, schema, page })
 const selectionActions = computed(() => page.value && schema.value?.grid.rowSelection
   ? actionsFor(schema.value, page.value, null, 'selection') : [])
-const dialogTitle = useId()
+const toast = useGomniumNotifications()
+const gridDialog = ref<InstanceType<typeof GomniumDialog>>()
+const formDirty = ref(false)
+const formBusy = ref(false)
+watch(dialog, () => { formDirty.value = false; formBusy.value = false })
+watch(error, message => { if (message) toast?.error(message) })
 const confirmText = computed(() => {
   const state = dialog.value
   if (state?.kind !== 'confirm') return ''
@@ -107,6 +143,7 @@ const canRun = (a: GridAction) => a.enabled && (props.handlers?.[a.id] || (
 ))
 function cellText(field: GridField, value: unknown): string {
   if (Array.isArray(value)) return value.map(item => cellText(field, item)).join(', ') || '—'
+  if (field.type === 'date' || field.type === 'datetime') return formatDate(value, field.type)
   const choice = field.choices?.find(option => option.value === value)
   if (choice) return label(choice.labelKey, displayValue(value))
   if (typeof value === 'boolean') return value ? t('ui.yes', 'Yes') : t('ui.no', 'No')
@@ -152,6 +189,7 @@ async function run(action: GridAction, row?: GridRow, confirmed = false) {
     } else if (action.id === 'delete') {
       await props.source.call(action.route, { row, signal })
       if (row) emit('deleted', row)
+      toast?.success(t('ui.deleted', 'Record deleted.'))
       await reload()
     } else if (['details', 'edit', 'create'].includes(action.id)) {
       const record = action.id === 'create' ? {} : await props.source.call<Values>(
@@ -166,7 +204,7 @@ async function run(action: GridAction, row?: GridRow, confirmed = false) {
       throw new Error('Register an action handler for ' + action.id)
     }
   } catch (e) {
-    if (!signal.aborted) notice.value = messageOf(e)
+    if (!signal.aborted) { notice.value = messageOf(e); toast?.error(notice.value) }
   } finally { acting.value = false }
 }
 async function save(body: Values) {
@@ -192,23 +230,38 @@ function EditorView() {
   const editorSlots = Object.fromEntries(Object.entries(slots).filter(([key]) =>
     key.startsWith('field-') || ['before-fields', 'after-fields', 'form-actions'].includes(key)))
   return h(GomniumEditor, { fields: edit.fields, mode: edit.kind, record: edit.record, source: props.source,
-    renderers: props.renderers, save, onSaved: saved, onCancel: () => { dialog.value = null } }, editorSlots)
+    renderers: props.renderers, save, onSaved: saved, onCancel: () => gridDialog.value?.close(),
+    onDirty: (dirty: boolean) => { formDirty.value = dirty }, onBusy: (busy: boolean) => { formBusy.value = busy } }, editorSlots)
 }
 </script>
 <template>
   <section class="gm-grid" :class="{ 'gm-panel': panel }" :aria-busy="busy">
     <template v-if="schema">
-      <slot name="heading" :schema="schema">
-        <h1 v-if="schema.grid.showTitle">{{ label(schema.grid.titleKey, schema.grid.title || schema.grid.id) }}</h1>
-        <p v-if="schema.grid.showDescription && schema.grid.description" class="gm-description">{{ label(schema.grid.descriptionKey, schema.grid.description) }}</p>
-      </slot>
+      <header class="gm-heading">
+        <div>
+          <slot name="heading" :schema="schema">
+            <h1 v-if="schema.grid.showTitle">{{ label(schema.grid.titleKey, schema.grid.title || schema.grid.id) }}</h1>
+            <p v-if="schema.grid.showDescription && schema.grid.description" class="gm-description">{{ label(schema.grid.descriptionKey, schema.grid.description) }}</p>
+          </slot>
+        </div>
+        <div v-if="showRefresh || slots['heading-actions']" class="d-flex align-center ga-2">
+          <GomniumRefreshButton v-if="showRefresh" :refresh="refresh" :busy="busy || acting" :paused="!!dialog || pauseRefresh" />
+          <slot name="heading-actions" />
+        </div>
+      </header>
+      <div v-if="slots['primary-actions']" class="mb-3"><slot name="primary-actions" /></div>
+      <slot name="summary" :schema="schema" />
       <div class="gm-toolbar">
         <VBtn v-for="a in actions()" :key="a.id" color="primary" :disabled="acting || !canRun(a)" @click="run(a)">{{ actionLabel(a) }}</VBtn>
         <VBtn v-for="a in selectionActions" :key="a.id" :disabled="!selected.length || acting || !canRun(a)" @click="run(a)">{{ actionLabel(a) }}</VBtn>
+        <VTextField v-if="schema.grid.quickSearch && headers.some(f => f.searchable)" class="gm-search" variant="outlined" density="compact" hide-details clearable :label="t('ui.search','Search')" :model-value="search" @update:model-value="searchRows" />
         <slot name="toolbar" :schema="schema" :reload="reload" :query="query" />
         <div v-if="schema.grid.filtering && schema.grid.advancedFilter && headers.some(quickControl)" class="gm-filter-tools">
-          <VBtn v-if="Object.keys(quickInputs).length" variant="text" size="small" @click="clearQuick">{{ t('ui.clear_filters', 'Clear quick filters') }}</VBtn>
-          <VBtn variant="tonal" :aria-expanded="showQuick" @click="showQuick = !showQuick">{{ t('ui.quick_filter', 'Quick filter') }}<span v-if="Object.keys(quickInputs).length"> ({{ Object.keys(quickInputs).length }})</span></VBtn>
+          <VBtn v-if="!schema.grid.quickFiltersAlwaysVisible || Object.keys(quickInputs).length" size="small"
+            :variant="showQuick || schema.grid.quickFiltersAlwaysVisible ? 'flat' : 'outlined'" color="primary"
+            :icon="showQuick || schema.grid.quickFiltersAlwaysVisible ? filterRemove : filterOutline"
+            :aria-label="filterButtonLabel" :title="filterButtonLabel"
+            :aria-expanded="schema.grid.quickFiltersAlwaysVisible ? undefined : showQuick" @click="toggleQuick" />
         </div>
       </div>
       <slot v-if="slots.filters && schema.grid.filtering && schema.grid.advancedFilter" name="filters" :schema="schema" :apply="applyAdvanced" />
@@ -219,7 +272,11 @@ function EditorView() {
       <VBtn v-if="error" variant="text" @click="reload({}, true)">{{ t('ui.reload', 'Reload') }}</VBtn>
     </VAlert>
     <template v-if="schema && headers.length">
-      <VTable class="gm-table">
+      <VCard variant="outlined" rounded="lg" class="gm-grid-surface pa-4">
+      <VDataTableServer class="gm-table" :items="page?.rows || []" :headers="[]" item-value="key"
+        :items-length="page?.pagination.totalRows ?? ((query.page || 1) + (page?.pagination.hasNext ? 1 : 0)) * (query.pageSize || 10)" :items-per-page="query.pageSize" :page="query.page"
+        :items-per-page-options="schema.grid.allowedPageSizes" @update:page="reload({page:$event})"
+        @update:items-per-page="reload({page:1,pageSize:$event})" hover :striped="schema.grid.stripedRows ? 'even' : undefined">
         <thead><tr class="gm-header-row">
           <template v-for="group in columnGroups" :key="group">
             <th v-if="group === 'actions'">{{ t('ui.actions', 'Actions') }}</th>
@@ -238,13 +295,13 @@ function EditorView() {
             </template>
           </template>
         </tr>
-        <tr v-if="showQuick" class="gm-quick-filter-row" :aria-label="t('ui.filters', 'Column quick filters')">
+        <tr v-if="(showQuick || pinnedQuick || schema.grid.quickFiltersAlwaysVisible || Object.keys(quickInputs).length) && schema.grid.filtering && schema.grid.advancedFilter && headers.some(quickControl)" class="gm-quick-filter-row" :aria-label="t('ui.filters', 'Column quick filters')">
           <template v-for="group in columnGroups" :key="group">
             <td v-if="group === 'actions'" />
             <template v-else>
               <td v-if="schema.grid.rowSelection" />
               <td v-for="f in headers" :key="f.id">
-                <slot v-if="quickControl(f)" :name="`quick-filter-${f.id}` as const" :field="f" :input="quickInputs[f.id] || {}"
+                <slot v-if="quickControl(f) && (showQuick || schema.grid.quickFiltersAlwaysVisible || f.showQuickFilter || quickInputs[f.id])" :name="`quick-filter-${f.id}` as const" :field="f" :input="quickInputs[f.id] || {}"
                   :set="(input: QuickFilterInput) => updateQuick(f.id, input)">
                   <QuickFilterField :field="f" :source="source" :label="t('ui.filter_field', 'Filter {{.Field}}', { Field: label(f.labelKey, f.label || f.id) })"
                     :input="quickInputs[f.id] || {}" @change="input => updateQuick(f.id, input)" />
@@ -268,11 +325,14 @@ function EditorView() {
             </template>
           </template>
         </tr></tbody>
-      </VTable>
-      <div v-if="page && !page.rows.length" class="pa-5 text-center"><slot name="empty">{{ t('ui.empty', 'No records found.') }}</slot></div>
-      <slot v-if="page && schema.grid.pagination" name="pagination" :page="page" :schema="schema" :reload="reload">
-        <GridPagination :pagination="page.pagination" :sizes="schema.grid.allowedPageSizes" :row-count="page.rows.length" @change="reload($event)" />
-      </slot>
+        <template v-if="slots.pagination || page?.pagination.totalRows == null || !schema.grid.pagination || !page?.rows.length" #bottom>
+          <div v-if="page && !page.rows.length" class="pa-5 text-center"><slot name="empty">{{ t('ui.empty', 'No records found.') }}</slot></div>
+          <slot v-if="page && schema.grid.pagination" name="pagination" :page="page" :schema="schema" :reload="reload">
+            <GridPagination :pagination="page.pagination" :sizes="schema.grid.allowedPageSizes" :row-count="page.rows.length" @change="reload($event)" />
+          </slot>
+        </template>
+      </VDataTableServer>
+      </VCard>
     </template>
     <GomniumConfirmDialog v-if="dialog?.kind === 'confirm'" :model-value="true"
       :title="dialog.action.id === 'delete' ? t('ui.confirm_delete', 'Are you sure you want to delete?') : actionLabel(dialog.action) + '?'"
@@ -280,22 +340,20 @@ function EditorView() {
       @cancel="dialog = null" @confirm="run(dialog.action, dialog.row, true)">
       <slot name="confirmation" :action="dialog.action" :row="dialog.row">{{ confirmText }}</slot>
     </GomniumConfirmDialog>
-    <VDialog v-else :model-value="!!dialog" persistent :max-width="620" :aria-labelledby="dialogTitle">
-      <VCard v-if="dialog" class="pa-6">
-        <h2 :id="dialogTitle" class="mb-4">{{ actionLabel(dialog.action) }}</h2>
-        <template v-if="dialog.kind === 'details'">
-          <dl><template v-for="f in detailFields" :key="f.id">
-            <dt>{{ label(f.labelKey, f.label || f.id) }}</dt>
-            <dd><slot :name="`detail-${f.id}` as const" :record="dialog.record" :value="dialog.record[f.id]">{{ cellText(f, dialog.record[f.id]) }}</slot></dd>
-          </template></dl><VBtn class="mt-4" @click="dialog = null">{{ t('ui.close', 'Close') }}</VBtn>
-        </template>
-        <EditorView v-else />
-      </VCard>
-    </VDialog>
+    <GomniumDialog v-else-if="dialog" ref="gridDialog" :model-value="true" :title="actionLabel(dialog.action)"
+      :close-icon="dialog.kind === 'details'" :dirty="formDirty" :busy="formBusy" @close="dialog = null">
+      <dl v-if="dialog.kind === 'details'"><template v-for="f in detailFields" :key="f.id">
+        <dt>{{ label(f.labelKey, f.label || f.id) }}</dt>
+        <dd><slot :name="`detail-${f.id}` as const" :record="dialog.record" :value="dialog.record[f.id]">{{ cellText(f, dialog.record[f.id]) }}</slot></dd>
+      </template></dl>
+      <EditorView v-else />
+    </GomniumDialog>
   </section>
 </template>
 <style scoped>
 .gm-grid { min-width: 0; }
+.gm-grid-surface { background:rgb(var(--v-theme-surface)); border-color:rgba(var(--v-border-color),.15); }
+.gm-search { max-width:22rem; min-width:12rem; }
 .gm-panel { background:rgb(var(--v-theme-surface)); border:1px solid rgba(var(--v-border-color),.16); border-radius:.85rem; padding:clamp(1rem,1.5vw,1.5rem); }
 .gm-grid h1 { margin:0; line-height:1.15; font-size: clamp(1.7rem, 4vw, 2.35rem); font-weight: 650; letter-spacing: -.035em; }
 .gm-description { margin:.35rem 0 0; }
@@ -305,15 +363,14 @@ function EditorView() {
 .gm-toolbar { flex-wrap:wrap; margin-block:1rem; }
 .gm-toolbar:empty { display:none; }
 .gm-filter-tools { flex-wrap:wrap; justify-content:flex-end; margin-inline-start:auto; }
-.gm-table { border:1px solid rgba(var(--v-border-color),.18); border-radius:.6rem; }
+.gm-heading { display:flex; align-items:center; justify-content:space-between; gap:1rem; margin-bottom:1rem; }
 .gm-table th { white-space:nowrap; }
 .gm-quick-filter-row > td { vertical-align: top; }
 .gm-header-row > th {
-  background-color:color-mix(in srgb, rgb(var(--v-theme-surface)), rgb(var(--v-theme-on-surface)) 10%);
+
   font-weight:600;
 }
-.gm-row-odd { background-color:rgb(var(--v-theme-surface)); }
-.gm-row-even { background-color:color-mix(in srgb, rgb(var(--v-theme-surface)), rgb(var(--v-theme-on-surface)) 4%); }
+
 .gm-table th button {
   appearance:none; background:none; border:0; padding:.45rem 0; display:inline-flex; align-items:center;
   gap:.25rem; width:100%; font:inherit; color:inherit; cursor:pointer;
