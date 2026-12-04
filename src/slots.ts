@@ -1,17 +1,20 @@
 import type { QuickFilterInput } from './quickFilters.js'
-import type { Slot } from 'vue'
+import type { FunctionalComponent, Slot } from 'vue'
 import type { EditMode, Filter, GridAction, GridField, GridPage, GridQuery, GridRow, GridSchema, Values } from './types.js'
 
 type FormScope = { draft: Values; mode: EditMode }
 type FieldScope = FormScope & { field: GridField; value: unknown; set(value: unknown): void }
 export interface EditorSlots {
+  'editor-fields'?: Slot<FormScope & { fields: GridField[] }>
+  'form-layout'?: Slot<FormScope & { fields: GridField[]; renderField: FunctionalComponent<{ field: GridField }> }>
   'before-fields'?: Slot<FormScope>
   'after-fields'?: Slot<FormScope>
-  'form-actions'?: Slot<{ busy: boolean; draft: Values; cancel(): void }>
+  'form-actions'?: Slot<{ busy: boolean; canSave: boolean; draft: Values; cancel(): void }>
   [field: `field-${string}`]: Slot<FieldScope> | undefined
 }
 export interface GridSlots extends EditorSlots {
   'heading-actions'?: Slot
+  'after-primary-actions'?: GridSlots['toolbar']
   'primary-actions'?: Slot
   summary?: Slot<{ schema: GridSchema }>
   heading?: Slot<{ schema: GridSchema }>

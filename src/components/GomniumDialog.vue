@@ -4,7 +4,7 @@ import { VBtn, VCard, VCardActions, VCardText, VDialog } from 'vuetify/component
 import { useTranslate } from '../locale.js'
 
 const props = withDefaults(defineProps<{
-  modelValue: boolean; title: string; width?: number; closeIcon?: boolean; dirty?: boolean; busy?: boolean
+  modelValue: boolean; title: string; width?: number; fullscreen?: boolean; closeIcon?: boolean; dirty?: boolean; busy?: boolean
 }>(), { width: 620 })
 const emit = defineEmits<{ close: [] }>()
 const t = useTranslate()
@@ -47,9 +47,9 @@ function escape(event: KeyboardEvent) {
 }
 </script>
 <template>
-  <VDialog :model-value="modelValue" persistent no-click-animation scrollable :max-width="width"
+  <VDialog :model-value="modelValue" persistent no-click-animation scrollable :fullscreen="fullscreen" :max-width="fullscreen ? undefined : width"
     :aria-labelledby="titleId" @after-enter="heading?.focus({ preventScroll: true })">
-    <VCard rounded="lg" class="gm-dialog" @keydown.esc="escape">
+    <VCard :rounded="fullscreen ? 0 : 'lg'" class="gm-dialog" @keydown.esc="escape">
       <header class="gm-dialog-heading">
         <h2 :id="titleId" ref="heading" tabindex="-1">{{ discard ? t('ui.discard_title', 'Discard changes?') : title }}</h2>
         <VBtn v-if="closeIcon && !discard" icon="$close" variant="text" :disabled="busy"

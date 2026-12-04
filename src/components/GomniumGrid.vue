@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { useGomniumDateFormat } from '../preferences.js'
 import { useTranslate } from '../locale.js'
-import { computed, onMounted, onScopeDispose, ref, shallowRef, watch, h } from 'vue'
-import { VAlert, VBtn, VCheckboxBtn, VProgressLinear, VDataTableServer, VCard, VTextField } from 'vuetify/components'
-import { actionsFor, displayValue, formFields, maxSortFields, nextSort, messageOf } from '../core.js'
+import { gridViewRoutes } from '../gridRoutes.js'
+import { inject, computed, onMounted, onScopeDispose, ref, shallowRef, watch, h } from 'vue'
+import GomniumEditPage from "./GomniumEditPage.vue"
+import { VIcon, VAlert, VBtn, VCheckboxBtn, VProgressLinear, VDataTableServer, VCard, VTextField } from 'vuetify/components'
+import { actionsFor, columns, displayValue, formFields, maxSortFields, nextSort, messageOf } from '../core.js'
+import { useFilterMemory } from '../filterMemory.js'
 import { useGrid } from '../useGrid.js'
 import GomniumConfirmDialog from './GomniumConfirmDialog.vue'
-import GomniumRefreshButton from './GomniumRefreshButton.vue'
+import GomniumPageActions from './GomniumPageActions.vue'
 import GridPagination from './GridPagination.vue'
 import GomniumDialog from './GomniumDialog.vue'
 import { useGomniumNotifications } from '../notifications.js'
@@ -16,12 +19,17 @@ import { quickControl, quickExpression, type QuickFilterInput } from '../quickFi
 
 import type { Component } from 'vue'
 import type { GridSlots } from '../slots.js'
-import type { ActionContext, ActionHandler, BeforeSave, EditMode, EditorState, Filter, GridAction, GridField, GridQuery, GridRow, GridSource, PrepareForm, Values } from '../types.js'
+import type { ActionContext, ActionHandler, BeforeSave, EditMode, EditorState, Filter, GridSchema, GridAction, GridField, GridQuery, GridRow, GridSource, PrepareForm, Values } from '../types.js'
 
 const t = useTranslate()
 const formatDate = useGomniumDateFormat()
 const props = defineProps<{
   rowActionsPosition?: 'left' | 'right'
+  hideQuickSearch?: boolean
+  routePath?: string
+  editorPresentation?: 'dialog' | 'page'
+  editorLayoutUser?: string
+  editorFullscreen?: boolean
   showRefresh?: boolean
   pauseRefresh?: boolean
   source: GridSource; panel?: boolean; detailRoute?: string; prepareForm?: PrepareForm; beforeSave?: BeforeSave
@@ -32,9 +40,9 @@ const props = defineProps<{
 const label = (key: string | undefined, fallback: string) => props.label?.(key, fallback) ?? t(key, fallback)
 const emit = defineEmits<{ saved: [mode: EditMode]; deleted: [row: GridRow]; refreshed: []; action: [context: ActionContext] }>()
 const slots = defineSlots<GridSlots>()
-type Dialog = EditorState | { kind: 'details'; action: GridAction; record: Values; row?: GridRow } |
+type Dialog = EditorState | { kind: 'details'; fields: GridField[]; action: GridAction; record: Values; row?: GridRow } |
   { kind: 'confirm'; action: GridAction; row?: GridRow }
-const { schema, page, headers, query, error, busy, actions, load } = useGrid(props.source)
+const { schema, page, headers, query, error, busy, actions, load } = useGrid(props.source, initializeFilters)
 const dialog = shallowRef<Dialog | null>(null), notice = ref('')
 const selected = ref<string[]>([]), acting = ref(false)
 let controller: AbortController | undefined
@@ -57,37 +65,47 @@ const showQuick = ref(false)
 const quickInputs = ref<Record<string, QuickFilterInput>>({})
 const filterButtonLabel = computed(() => showQuick.value || schema.value?.grid.quickFiltersAlwaysVisible
   ? t('ui.clear_filters', 'Clear quick filters') : t('ui.quick_filter', 'Quick filter'))
-const pinnedQuick = computed(() => headers.value.some(f => f.showQuickFilter && quickControl(f)))
 const advancedFilter = shallowRef<Filter>()
 const quickError = ref('')
 let filterTimer: ReturnType<typeof setTimeout> | undefined
 onScopeDispose(() => clearTimeout(filterTimer))
-watch(schema, () => {
+const memory = useFilterMemory()
+let memoryId = ''
+function initializeFilters(next: GridSchema): GridQuery {
   clearTimeout(filterTimer)
   clearTimeout(searchTimer)
   search.value = ''
-  quickInputs.value = {}
   advancedFilter.value = undefined
   quickError.value = ''
-  showQuick.value = false
-})
-function applyFilters() {
-  clearTimeout(filterTimer)
+  const key = JSON.stringify([memory.view(), next.grid.id, next.schemaVersion])
+  memoryId = next.grid.persistentQuickFilter ? key : ''
+  quickInputs.value = memoryId ? { ...memory.entries.get(key) } : {}
+  showQuick.value = Object.keys(quickInputs.value).length > 0
+  return { filters: currentFilter(columns(next, { columns: next.columns })) }
+}
+function currentFilter(fields = headers.value): Filter | undefined {
   const terms: Filter[] = []
   if (advancedFilter.value) terms.push(advancedFilter.value)
-  for (const f of headers.value) {
+  for (const f of fields) {
     const input = quickInputs.value[f.id]
     if (!input) continue
-    try {
-      const term = quickExpression(f, input, t)
-      if (term) terms.push(term)
-    } catch (err) {
-      quickError.value = label(f.labelKey, f.label || f.id) + ': ' + messageOf(err)
-      return
-    }
+    const term = quickExpression(f, input, t)
+    if (term) terms.push(term)
   }
-  quickError.value = ''
-  reload({ page: 1, filters: terms.length > 1 ? { and: terms } : terms[0] })
+  return terms.length > 1 ? { and: terms } : terms[0]
+}
+function remember() {
+  if (!memoryId) return
+  if (Object.keys(quickInputs.value).length) memory.entries.set(memoryId, { ...quickInputs.value })
+  else memory.entries.delete(memoryId)
+}
+function applyFilters() {
+  clearTimeout(filterTimer)
+  try {
+    const filters = currentFilter()
+    quickError.value = ''
+    reload({ page: 1, filters })
+  } catch (err) { quickError.value = messageOf(err) }
 }
 function updateQuick(id: string, input: QuickFilterInput) {
   quickInputs.value[id] = input
@@ -95,6 +113,9 @@ function updateQuick(id: string, input: QuickFilterInput) {
     delete quickInputs.value[id]
   }
   clearTimeout(filterTimer)
+  if (memoryId) {
+    try { currentFilter(); remember() } catch { /* Keep the last valid filter. */ }
+  }
   filterTimer = setTimeout(applyFilters, 300)
 }
 function applyAdvanced(filter?: Filter) {
@@ -108,9 +129,15 @@ function toggleQuick() {
   }
   if (!Object.keys(quickInputs.value).length) return
   quickInputs.value = {}
+  remember()
   applyFilters()
 }
-onMounted(() => reload({}, true))
+onMounted(async () => {
+  if (props.routePath) window.addEventListener('popstate', restoreView)
+  if (props.routePath && window.location.pathname !== props.routePath) await restoreView()
+  else await reload({}, true)
+})
+onScopeDispose(() => { if (props.routePath) window.removeEventListener('popstate', restoreView) })
 async function refresh() {
   await load({}, false, true)
   if (!error.value) emit('refreshed')
@@ -132,12 +159,13 @@ const confirmText = computed(() => {
 })
 const actionIcons = new Map([
   ['edit', '$edit'],
-  ['delete', 'svg:M6 7h12l-1 14H7L6 7Zm2 2 .7 10h6.6L16 9H8ZM4 4h5l1-2h4l1 2h5v2H4Z'],
+  ['delete', '$close'],
   ['details', 'svg:M1 12s4-7.5 11-7.5S23 12 23 12s-4 7.5-11 7.5S1 12 1 12Zm2.5 0c1.8 2.6 4.8 5.5 8.5 5.5s6.7-2.9 8.5-5.5c-1.8-2.6-4.8-5.5-8.5-5.5S5.3 9.4 3.5 12ZM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z']
 ])
 const captions: Record<string, string> = { details: 'View', edit: 'Edit', delete: 'Delete', create: 'Create' }
 const actionLabel = (a: GridAction) => label(a.labelKey, t('actions.' + a.id, captions[a.id] || a.id))
-const canRun = (a: GridAction) => a.enabled && (props.handlers?.[a.id] || (
+const viewRoutes = inject(gridViewRoutes, null)
+const canRun = (a: GridAction) => a.enabled && (a.viewRoute ? viewRoutes?.has(a.viewRoute) : props.handlers?.[a.id] || (
   ['create', 'details', 'edit', 'delete'].includes(a.id) && props.source.supports(a.route) &&
   (a.id !== 'edit' || props.source.supports(props.detailRoute))
 ))
@@ -170,7 +198,9 @@ function sortDescription(field: string) {
 async function run(action: GridAction, row?: GridRow, confirmed = false) {
   if (!schema.value || acting.value || !canRun(action)) return
   const current = action.placement === 'selection' ? selectionActions.value : actions(row)
-  if (!current.some(a => a.id === action.id && canRun(a))) return
+  const advertised = current.find(a => a.id === action.id)
+  if (!advertised || !canRun(advertised)) return
+  action = advertised
   if (!confirmed && (action.confirm || action.id === 'delete')) {
     dialog.value = { kind: 'confirm', action, row }
     return
@@ -182,7 +212,12 @@ async function run(action: GridAction, row?: GridRow, confirmed = false) {
   const signal = controller.signal
   try {
     const context = { action, row, selected: [...selected.value], source: props.source, signal }
-    if (props.handlers?.[action.id]) {
+    if (action.viewRoute) {
+      const navigate = viewRoutes?.get(action.viewRoute)
+      if (!navigate) return
+      await navigate(context)
+      emit('action', context)
+    } else if (props.handlers?.[action.id]) {
       await props.handlers[action.id](context)
       emit('action', context)
       await reload()
@@ -192,20 +227,69 @@ async function run(action: GridAction, row?: GridRow, confirmed = false) {
       toast?.success(t('ui.deleted', 'Record deleted.'))
       await reload()
     } else if (['details', 'edit', 'create'].includes(action.id)) {
-      const record = action.id === 'create' ? {} : await props.source.call<Values>(
-        action.id === 'details' ? action.route : props.detailRoute, { row, signal })
-      if (signal.aborted) return
-      if (action.id === 'details') { dialog.value = { kind: 'details', action, row, record }; return }
-      const mode: EditMode = action.id === 'edit' ? 'update' : 'create'
-      let form = { fields: formFields(schema.value, mode), record }
-      if (props.prepareForm) form = await props.prepareForm({ ...form, schema: schema.value, mode })
-      if (!signal.aborted) dialog.value = { kind: mode, action, row, ...form }
+      await openView(action, row, signal)
+      if (props.routePath && dialog.value && !signal.aborted) {
+        const suffix = action.id === 'create' ? 'create' : action.id + '/' + encodeURIComponent(row!.key!)
+        window.history.pushState(null, '', props.routePath + '/' + suffix)
+      }
     } else {
       throw new Error('Register an action handler for ' + action.id)
     }
   } catch (e) {
     if (!signal.aborted) { notice.value = messageOf(e); toast?.error(notice.value) }
   } finally { acting.value = false }
+}
+async function openView(action: GridAction, row: GridRow | undefined, signal: AbortSignal) {
+  const view = action.id === 'details' ? 'detail' : action.id === 'edit' ? 'update' : 'create'
+  const [viewSchema, record] = await Promise.all([
+    props.source.viewSchema?.(view, signal) ?? schema.value!,
+    action.id === 'create' ? {} : props.source.call<Values>(
+    action.id === 'details' ? action.route : props.detailRoute, { row, signal })
+  ])
+  if (signal.aborted) return
+  if (action.id === 'details') { dialog.value = { kind: 'details', fields: viewSchema.fields, action, row, record }; return }
+  const mode: EditMode = action.id === 'edit' ? 'update' : 'create'
+  let form = { fields: formFields(viewSchema, mode, record), record }
+  if (props.prepareForm) form = await props.prepareForm({ ...form, schema: viewSchema, mode })
+  if (!signal.aborted) dialog.value = { kind: mode, action, row, ...form }
+}
+
+async function restoreView() {
+  const base = props.routePath
+  const path = window.location.pathname
+  if (!base || (path !== base && !path.startsWith(base + '/'))) return
+  controller?.abort()
+  controller = new AbortController()
+  const { signal } = controller
+  dialog.value = null
+  acting.value = true
+  try {
+    if (path === base) {
+      await reload({}, true)
+      return
+    }
+    const [mode, key] = path.slice(base.length + 1).split('/')
+    if (!['create','edit','details'].includes(mode)) return
+    const table = await props.source.schema(signal)
+    if (signal.aborted) return
+    schema.value = table
+    const action = table.actions?.find(a => a.id === mode && canRun(a) && !a.viewRoute && !props.handlers?.[a.id])
+    if (!action) throw new Error(t('ui.action_unavailable','This action is unavailable.'))
+    await openView(action, key ? { key:decodeURIComponent(key), values:{} } : undefined, signal)
+  } catch (e) {
+    if (!signal.aborted) {
+      toast?.error(messageOf(e))
+      window.history.replaceState(null, '', base)
+      await reload({}, true)
+    }
+  } finally { if (!signal.aborted) acting.value = false }
+}
+function returnToTable(refresh = false) {
+  dialog.value = null
+  if (props.routePath && window.location.pathname !== props.routePath) {
+    window.history.pushState(null, '', props.routePath)
+    if (!page.value || refresh) void reload({}, true)
+  }
 }
 async function save(body: Values) {
   const edit = dialog.value
@@ -216,27 +300,45 @@ async function save(body: Values) {
 function saved() {
   const mode = dialog.value?.kind
   if (mode !== 'create' && mode !== 'update') return
-  dialog.value = null
+  if (props.routePath) returnToTable(true)
+  else { dialog.value = null; void reload() }
   emit('saved', mode)
-  reload()
 }
 const detailFields = computed(() => {
   const current = dialog.value
-  return current?.kind === 'details' ? schema.value?.fields.filter(f => f.views.detail && Object.hasOwn(current.record, f.id)) : []
+  return current?.kind === 'details' ? current.fields.filter(f => f.views.detail && Object.hasOwn(current.record, f.id)) : []
 })
+const pageEdit = computed(() => props.editorPresentation === 'page' && (dialog.value?.kind === 'create' || dialog.value?.kind === 'update' || (!!props.routePath && dialog.value?.kind === 'details')))
+const confirmDiscard = ref(false)
+function closeEditor() {
+  if (!pageEdit.value) return gridDialog.value?.close()
+  if (formBusy.value) return
+  if (formDirty.value) confirmDiscard.value = true
+  else returnToTable()
+}
+function DetailsView() {
+  const view = dialog.value
+  if (view?.kind !== 'details') return null
+  return h('dl', detailFields.value.flatMap(f => {
+    const value = view.record[f.id]
+    const slot = slots[`detail-${f.id}`]
+    return [h('dt', label(f.labelKey, f.label || f.id)), h('dd', slot ? slot({ record:view.record, value }) : cellText(f, value))]
+  }))
+}
 function EditorView() {
   const edit = dialog.value
   if (!edit || (edit.kind !== 'create' && edit.kind !== 'update')) return null
   const editorSlots = Object.fromEntries(Object.entries(slots).filter(([key]) =>
-    key.startsWith('field-') || ['before-fields', 'after-fields', 'form-actions'].includes(key)))
+    key.startsWith('field-') || ['editor-fields', 'before-fields', 'after-fields', 'form-layout', 'form-actions'].includes(key)))
   return h(GomniumEditor, { fields: edit.fields, mode: edit.kind, record: edit.record, source: props.source,
-    renderers: props.renderers, save, onSaved: saved, onCancel: () => gridDialog.value?.close(),
+    pageLayout: pageEdit.value, layoutKey: props.editorLayoutUser && JSON.stringify([props.editorLayoutUser, schema.value?.grid.id, edit.kind]),
+    renderers: props.renderers, save, onSaved: saved, onCancel: closeEditor,
     onDirty: (dirty: boolean) => { formDirty.value = dirty }, onBusy: (busy: boolean) => { formBusy.value = busy } }, editorSlots)
 }
 </script>
 <template>
-  <section class="gm-grid" :class="{ 'gm-panel': panel }" :aria-busy="busy">
-    <template v-if="schema">
+  <section class="gm-grid" :class="{ 'gm-panel': panel && !pageEdit }" :aria-busy="busy">
+    <template v-if="schema && !pageEdit">
       <header class="gm-heading">
         <div>
           <slot name="heading" :schema="schema">
@@ -244,17 +346,17 @@ function EditorView() {
             <p v-if="schema.grid.showDescription && schema.grid.description" class="gm-description">{{ label(schema.grid.descriptionKey, schema.grid.description) }}</p>
           </slot>
         </div>
-        <div v-if="showRefresh || slots['heading-actions']" class="d-flex align-center ga-2">
-          <GomniumRefreshButton v-if="showRefresh" :refresh="refresh" :busy="busy || acting" :paused="!!dialog || pauseRefresh" />
+        <GomniumPageActions v-if="showRefresh || slots['heading-actions']" :refresh="showRefresh ? refresh : undefined" :busy="busy || acting" :paused="!!dialog || pauseRefresh">
           <slot name="heading-actions" />
-        </div>
+        </GomniumPageActions>
       </header>
-      <div v-if="slots['primary-actions']" class="mb-3"><slot name="primary-actions" /></div>
       <slot name="summary" :schema="schema" />
       <div class="gm-toolbar">
+        <slot name="primary-actions" />
         <VBtn v-for="a in actions()" :key="a.id" color="primary" :disabled="acting || !canRun(a)" @click="run(a)">{{ actionLabel(a) }}</VBtn>
+        <slot name="after-primary-actions" :schema="schema" :query="query" :reload="reload" />
         <VBtn v-for="a in selectionActions" :key="a.id" :disabled="!selected.length || acting || !canRun(a)" @click="run(a)">{{ actionLabel(a) }}</VBtn>
-        <VTextField v-if="schema.grid.quickSearch && headers.some(f => f.searchable)" class="gm-search" variant="outlined" density="compact" hide-details clearable :label="t('ui.search','Search')" :model-value="search" @update:model-value="searchRows" />
+        <VTextField v-if="!hideQuickSearch && schema.grid.quickSearch && headers.some(f => f.searchable)" class="gm-search" variant="outlined" density="compact" hide-details clearable :label="t('ui.search','Search')" :model-value="search" @update:model-value="searchRows" />
         <slot name="toolbar" :schema="schema" :reload="reload" :query="query" />
         <div v-if="schema.grid.filtering && schema.grid.advancedFilter && headers.some(quickControl)" class="gm-filter-tools">
           <VBtn v-if="!schema.grid.quickFiltersAlwaysVisible || Object.keys(quickInputs).length" size="small"
@@ -267,41 +369,41 @@ function EditorView() {
       <slot v-if="slots.filters && schema.grid.filtering && schema.grid.advancedFilter" name="filters" :schema="schema" :apply="applyAdvanced" />
     </template>
     <VAlert v-if="quickError" type="warning">{{ quickError }}</VAlert>
-    <VProgressLinear v-if="busy || acting" indeterminate :aria-label="t('ui.loading', 'Loading')" />
     <VAlert v-if="error || notice" type="error" class="my-3">{{ error || notice }}
       <VBtn v-if="error" variant="text" @click="reload({}, true)">{{ t('ui.reload', 'Reload') }}</VBtn>
     </VAlert>
-    <template v-if="schema && headers.length">
+    <template v-if="schema && headers.length && !pageEdit">
       <VCard variant="outlined" rounded="lg" class="gm-grid-surface pa-4">
+      <VProgressLinear :active="busy || acting" absolute location="top" indeterminate :aria-label="t('ui.loading', 'Loading')" />
       <VDataTableServer class="gm-table" :items="page?.rows || []" :headers="[]" item-value="key"
         :items-length="page?.pagination.totalRows ?? ((query.page || 1) + (page?.pagination.hasNext ? 1 : 0)) * (query.pageSize || 10)" :items-per-page="query.pageSize" :page="query.page"
         :items-per-page-options="schema.grid.allowedPageSizes" @update:page="reload({page:$event})"
         @update:items-per-page="reload({page:1,pageSize:$event})" hover :striped="schema.grid.stripedRows ? 'even' : undefined">
         <thead><tr class="gm-header-row">
           <template v-for="group in columnGroups" :key="group">
-            <th v-if="group === 'actions'">{{ t('ui.actions', 'Actions') }}</th>
+            <th v-if="group === 'actions'" class="gm-action-column">{{ t('ui.actions', 'Actions') }}</th>
             <template v-else>
               <th v-if="schema.grid.rowSelection">{{ t('ui.select', 'Select') }}</th>
               <th v-for="f in headers" :key="f.id" :aria-sort="sorts[0]?.field === f.id ? (sorts[0].direction === 'asc' ? 'ascending' : 'descending') : undefined">
                 <button v-if="f.sortable" type="button" :disabled="!sortByField.has(f.id) && sorts.length >= maxSortFields" @click="reload({ page: 1, sort: nextSort(sorts, f) })">
                   {{ label(f.labelKey, f.label || f.id) }}
-                  <template v-if="sortByField.has(f.id)">
-                    <span aria-hidden="true">{{ sortByField.get(f.id)?.direction === 'asc' ? '↑' : '↓' }}</span>
-                    <span class="gm-sort-priority" aria-hidden="true">{{ sortByField.get(f.id)?.priority }}</span>
-                    <span class="d-sr-only">{{ sortDescription(f.id) }}</span>
-                  </template>
+                  <span class="gm-sort-indicator" :class="{ invisible: !sortByField.has(f.id) }" aria-hidden="true">
+                    <span class="gm-sort-arrow"><template v-if="sortByField.has(f.id)">{{ sortByField.get(f.id)?.direction === 'asc' ? '↑' : '↓' }}</template></span>
+                    <span :class="{ 'gm-sort-priority': sortByField.has(f.id) }" class="gm-sort-number">{{ sortByField.get(f.id)?.priority }}</span>
+                  </span>
+                  <span v-if="sortByField.has(f.id)" class="d-sr-only">{{ sortDescription(f.id) }}</span>
                 </button><template v-else>{{ label(f.labelKey, f.label || f.id) }}</template>
               </th>
             </template>
           </template>
         </tr>
-        <tr v-if="(showQuick || pinnedQuick || schema.grid.quickFiltersAlwaysVisible || Object.keys(quickInputs).length) && schema.grid.filtering && schema.grid.advancedFilter && headers.some(quickControl)" class="gm-quick-filter-row" :aria-label="t('ui.filters', 'Column quick filters')">
+        <tr v-if="(showQuick || schema.grid.quickFiltersAlwaysVisible) && schema.grid.filtering && schema.grid.advancedFilter && headers.some(quickControl)" class="gm-quick-filter-row" :aria-label="t('ui.filters', 'Column quick filters')">
           <template v-for="group in columnGroups" :key="group">
-            <td v-if="group === 'actions'" />
+            <td v-if="group === 'actions'" class="gm-action-column" />
             <template v-else>
               <td v-if="schema.grid.rowSelection" />
               <td v-for="f in headers" :key="f.id">
-                <slot v-if="quickControl(f) && (showQuick || schema.grid.quickFiltersAlwaysVisible || f.showQuickFilter || quickInputs[f.id])" :name="`quick-filter-${f.id}` as const" :field="f" :input="quickInputs[f.id] || {}"
+                <slot v-if="quickControl(f)" :name="`quick-filter-${f.id}` as const" :field="f" :input="quickInputs[f.id] || {}"
                   :set="(input: QuickFilterInput) => updateQuick(f.id, input)">
                   <QuickFilterField :field="f" :source="source" :label="t('ui.filter_field', 'Filter {{.Field}}', { Field: label(f.labelKey, f.label || f.id) })"
                     :input="quickInputs[f.id] || {}" @change="input => updateQuick(f.id, input)" />
@@ -312,7 +414,7 @@ function EditorView() {
         </tr></thead>
         <tbody v-if="page"><tr v-for="(row, i) in page.rows" :key="row.key ?? i" :class="i % 2 === 0 ? 'gm-row-odd' : 'gm-row-even'">
           <template v-for="group in columnGroups" :key="group">
-            <td v-if="group === 'actions'"><div class="gm-actions">
+            <td v-if="group === 'actions'" class="gm-action-column"><div class="gm-actions">
               <slot name="row-actions" :row="row" :actions="rowActions(row)" :run="(a: GridAction) => run(a, row)">
                 <VBtn v-for="a in rowActions(row)" :key="a.id" variant="text" size="small" :aria-label="actionLabel(a)" :title="a.reasonKey || actionLabel(a)"
                   :icon="actionIcons.get(a.id)"
@@ -326,8 +428,10 @@ function EditorView() {
           </template>
         </tr></tbody>
         <template v-if="slots.pagination || page?.pagination.totalRows == null || !schema.grid.pagination || !page?.rows.length" #bottom>
-          <div v-if="page && !page.rows.length" class="pa-5 text-center"><slot name="empty">{{ t('ui.empty', 'No records found.') }}</slot></div>
-          <slot v-if="page && schema.grid.pagination" name="pagination" :page="page" :schema="schema" :reload="reload">
+          <div v-if="page && !page.rows.length && !error" role="status" class="gm-empty">
+            <slot name="empty"><VIcon aria-hidden="true" size="20" icon="svg:M3 4h18v16H3V4zm2 2v3h14V6H5zm0 5v7h14v-7H5z" />{{ t('ui.empty', 'No records found.') }}</slot>
+          </div>
+          <slot v-if="page?.rows.length && schema.grid.pagination" name="pagination" :page="page" :schema="schema" :reload="reload">
             <GridPagination :pagination="page.pagination" :sizes="schema.grid.allowedPageSizes" :row-count="page.rows.length" @change="reload($event)" />
           </slot>
         </template>
@@ -340,30 +444,42 @@ function EditorView() {
       @cancel="dialog = null" @confirm="run(dialog.action, dialog.row, true)">
       <slot name="confirmation" :action="dialog.action" :row="dialog.row">{{ confirmText }}</slot>
     </GomniumConfirmDialog>
+    <GomniumEditPage class="gm-grid-edit-page" v-else-if="pageEdit && dialog" :busy="formBusy" @back="closeEditor">
+      <h2 class="mb-3">{{ actionLabel(dialog.action) }}</h2>
+      <DetailsView v-if="dialog.kind === 'details'" />
+      <EditorView v-else />
+      <GomniumConfirmDialog v-model="confirmDiscard" :title="t('ui.discard_title','Discard changes?')" :confirm-label="t('ui.discard','Discard')" destructive @confirm="returnToTable()" />
+    </GomniumEditPage>
     <GomniumDialog v-else-if="dialog" ref="gridDialog" :model-value="true" :title="actionLabel(dialog.action)"
-      :close-icon="dialog.kind === 'details'" :dirty="formDirty" :busy="formBusy" @close="dialog = null">
-      <dl v-if="dialog.kind === 'details'"><template v-for="f in detailFields" :key="f.id">
-        <dt>{{ label(f.labelKey, f.label || f.id) }}</dt>
-        <dd><slot :name="`detail-${f.id}` as const" :record="dialog.record" :value="dialog.record[f.id]">{{ cellText(f, dialog.record[f.id]) }}</slot></dd>
-      </template></dl>
+      :fullscreen="editorFullscreen && (dialog.kind === 'create' || dialog.kind === 'update')"
+      :close-icon="dialog.kind === 'details'" :dirty="formDirty" :busy="formBusy" @close="returnToTable()">
+      <DetailsView v-if="dialog.kind === 'details'" />
       <EditorView v-else />
     </GomniumDialog>
   </section>
 </template>
 <style scoped>
+.gm-grid-edit-page :deep(.gm-edit-content) {position:relative}
+.gm-grid-edit-page h2 {padding-inline-end:3rem; margin-block-start:0}
+.gm-grid-edit-page :deep(.gm-layout-menu) {position:absolute; inset-block-start:clamp(1rem,1.5vw,1.5rem); inset-inline-end:clamp(1rem,1.5vw,1.5rem)}
+.gm-grid-edit-page :deep(footer) {position:static;background:transparent}
+.gm-empty { display:flex; align-items:center; justify-content:center; gap:.6rem; padding:1.75rem 1rem; color:rgba(var(--v-theme-on-surface),.68); }
 .gm-grid { min-width: 0; }
 .gm-grid-surface { background:rgb(var(--v-theme-surface)); border-color:rgba(var(--v-border-color),.15); }
-.gm-search { max-width:22rem; min-width:12rem; }
+.gm-search { flex:1 1 22rem; max-width:min(100%, 22rem); min-width:0; }
 .gm-panel { background:rgb(var(--v-theme-surface)); border:1px solid rgba(var(--v-border-color),.16); border-radius:.85rem; padding:clamp(1rem,1.5vw,1.5rem); }
 .gm-grid h1 { margin:0; line-height:1.15; font-size: clamp(1.7rem, 4vw, 2.35rem); font-weight: 650; letter-spacing: -.035em; }
 .gm-description { margin:.35rem 0 0; }
 .gm-toolbar,.gm-actions,.gm-filter-tools { display:flex; gap:.5rem; align-items:center; }
-.gm-actions { gap:.125rem; }
+.gm-action-column { width:1%; white-space:nowrap; }
+.gm-actions { gap:.125rem; width:max-content; }
 .gm-actions :deep(.v-btn--icon) { width:2rem; height:2rem; }
 .gm-toolbar { flex-wrap:wrap; margin-block:1rem; }
 .gm-toolbar:empty { display:none; }
 .gm-filter-tools { flex-wrap:wrap; justify-content:flex-end; margin-inline-start:auto; }
 .gm-heading { display:flex; align-items:center; justify-content:space-between; gap:1rem; margin-bottom:1rem; }
+.gm-table :deep(.v-data-table-footer__items-per-page > .v-select) { width:4.25rem; }
+.gm-table :deep(.v-data-table-footer__items-per-page .v-field) { font-size:.8125rem; --v-field-padding-start:.5rem; --v-field-padding-end:0px; padding-inline-end:.375rem; --v-input-control-height:1.625rem; --v-field-input-padding-top:0px; --v-field-input-padding-bottom:0px; }
 .gm-table th { white-space:nowrap; }
 .gm-quick-filter-row > td { vertical-align: top; }
 .gm-header-row > th {
@@ -376,7 +492,10 @@ function EditorView() {
   gap:.25rem; width:100%; font:inherit; color:inherit; cursor:pointer;
 }
 .gm-table th button:focus-visible { outline:2px solid rgb(var(--v-theme-primary)); outline-offset:2px; }
-.gm-sort-priority { display:inline-grid; place-items:center; min-width:1.35em; height:1.35em; border-radius:50%;
+.gm-sort-indicator { display:inline-flex; align-items:center; gap:.25rem; }
+.gm-sort-indicator.invisible { visibility:hidden; }
+.gm-sort-arrow { width:1em; }
+.gm-sort-number { display:inline-grid; place-items:center; min-width:1.35em; height:1.35em; border-radius:50%;
   font-size:.75rem; font-weight:600; background:rgb(var(--v-theme-primary)); color:rgb(var(--v-theme-on-primary)); }
 .gm-table th button:disabled { opacity:.45; cursor:default; }
 dt { font-weight:600; } dd { margin-bottom:.7rem; overflow-wrap:anywhere; }

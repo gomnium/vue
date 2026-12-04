@@ -56,7 +56,7 @@ async function submit() {
         <slot name="before-fields" />
         <VTextField v-model="identifier" variant="outlined" :label="t('ui.identifier', 'Username or email')" autocomplete="username" required />
         <VTextField v-model="password" variant="outlined" type="password" :label="t('ui.password', 'Password')" autocomplete="current-password" required />
-        <VAlert v-if="error" type="error" role="alert" class="mb-4">{{ error }}</VAlert>
+        <VAlert v-if="error && !toast" type="error" role="alert" class="mb-4">{{ error }}</VAlert>
         <slot name="submit" :busy="busy"><VBtn block color="primary" variant="flat" size="large" type="submit" :loading="busy">{{ t('ui.signin', 'Sign in') }}</VBtn></slot>
       </form>
       <div v-if="providers.length" class="gm-providers">

@@ -16,6 +16,7 @@ export interface Relation {
   allowedFields?: string[]
 }
 export interface GridField {
+  confirmDateFilter?: boolean
   id: string
   type: FieldType
   views: Partial<Record<EditMode | 'table' | 'detail' | 'export', boolean>>
@@ -38,13 +39,13 @@ export interface GridField {
   default?: unknown
   nullable?: boolean
   required?: boolean
+  roleRequired?: { create?: boolean; update?: boolean }
   readOnly?: boolean
   primary?: boolean
   visible?: boolean
   disabled?: boolean
   sortable?: boolean
   filterable?: boolean
-  showQuickFilter?: boolean
   filterOperators?: string[]
   sortDirections?: Direction[]
   choices?: { value: string; labelKey?: string }[]
@@ -62,6 +63,7 @@ export interface GridField {
 }
 export interface Availability { enabled: boolean; reasonKey?: string }
 export interface GridAction extends Availability {
+  viewRoute?: string
   id: string
   placement: Placement
   route?: string
@@ -92,6 +94,7 @@ export interface GridSchema {
     pageSize: number; allowedPageSizes: number[]
     rowActionsPosition?: 'left' | 'right'
     stripedRows?: boolean
+    persistentQuickFilter?: boolean
     quickFiltersAlwaysVisible?: boolean
     rowActions: boolean; rowSelection: boolean; pagination: boolean; filtering: boolean
     quickSearch: boolean; showTitle: boolean; showDescription: boolean
@@ -112,7 +115,8 @@ export interface GridPage {
 export interface OptionPage { options: Option[]; pagination: Pagination }
 export type DateFormat = 'locale' | 'dd.MM.yyyy' | 'yyyy-MM-dd' | 'dd/MM/yyyy' | 'MM/dd/yyyy'
 export interface Preferences { language: string; dateFormat: DateFormat }
-export interface Session { preferences?: Preferences; user: { id: string }; permissions: string[]; applications?: { id: string; api: number }[] }
+export interface GridPageResource { base:string; detail?:string; routes:Record<string,{method:string; operation:string; keys?:string[]}> }
+export interface Session { pages?: Record<string,{ id:string; title:string; permission:string; grid?:string; gridResource?:GridPageResource; path?:string; component?:string; builtin?:boolean; customTitle?:boolean }[]>; preferences?: Preferences; user: { id: string }; permissions: string[]; applications?: { id: string; api: number }[] }
 export interface Credentials { identifier: string; password: string }
 export interface RequestOptions { signal?: AbortSignal; method?: string; body?: unknown }
 export interface ClientOptions {
@@ -127,8 +131,9 @@ export interface Client {
   logout(): Promise<null>
 }
 export interface Binding { method: string; path: string | ((row: GridRow) => string) }
-export interface Resource { id: string; base?: string; routes: Record<string, Binding> }
+export interface Resource { id: string; viewSchemas?: boolean; base?: string; routes: Record<string, Binding> }
 export interface GridSource {
+  viewSchema?(view: EditMode | 'detail', signal?: AbortSignal): Promise<GridSchema>
   schema(signal?: AbortSignal): Promise<GridSchema>
   query(body: GridQuery, signal?: AbortSignal): Promise<GridPage>
   supports(name?: string): boolean
@@ -146,6 +151,8 @@ export type ActionHandler = (context: ActionContext) => void | Promise<void>
 
 export interface NavigationBadge { count:number; color: 'error' | 'warning' }
 export interface NavigationItem {
+  linkedGroup?: boolean
+  initiallyCollapsed?: boolean
   badge?: NavigationBadge
   type?: 'item'
   id: string
