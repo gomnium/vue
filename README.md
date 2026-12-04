@@ -64,6 +64,40 @@ The package exports the Go wire types, `GridSource`, `FormContext`, `GridSlots`,
 Custom cells receive a typed row and an `unknown` value because each backend schema can describe different fields.
 The consuming skeleton imports these declarations from the package. It owns its application in `frontend/` and its `make frontend` target builds the browser assets for the Go server.
 
+### Custom action destinations
+
+Set `ViewRoute` on a Go grid action to open an application view. Keep the existing controller binding and set `LabelKey` to the translated button caption. Register each destination once in the Vue app. For example, an action with `ViewRoute: "employees.onboarding"` can use Vue Router through this adapter:
+
+```ts
+import { gridViewRoutes, type ActionHandler } from '@gomnium/vue'
+
+app.provide(gridViewRoutes, new Map<string, ActionHandler>([
+  ['employees.onboarding', async () => { await router.push({ name: 'employees.onboarding' }) }],
+]))
+```
+
+Row destinations also receive `row.key`. A named destination takes precedence over the action handler and built-in dialog. If the destination is missing, the button is disabled.
+
+### Group fields in the shared editor
+
+This example groups the employee name fields, then renders the remaining fields in schema order. The layout receives the fields prepared for the current create or update action.
+
+```vue
+<GomniumGrid :source="source" editor-fullscreen>
+  <template #form-layout="{ fields, renderField }">
+    <VRow>
+      <VCol v-for="f in fields.filter(f => ['first_name', 'last_name'].includes(f.id))"
+        :key="f.id" cols="12" md="6">
+        <component :is="renderField" :field="f" />
+      </VCol>
+    </VRow>
+    <template v-for="f in fields.filter(f => !['first_name', 'last_name'].includes(f.id))" :key="f.id">
+      <component :is="renderField" :field="f" />
+    </template>
+  </template>
+</GomniumGrid>
+```
+
 ### Extension points
 
 | API | Use |
@@ -71,6 +105,9 @@ The consuming skeleton imports these declarations from the package. It owns its 
 | `quick-filter-<id>` | Replace a column’s filter input using its field, draft input and setter. |
 | `heading`, `toolbar`, `empty` | Add navigation, app-specific tools or empty states. |
 | `cell-<id>`, `detail-<id>` | Format one value with access to its row or full record. |
+| `primary-actions`, `after-primary-actions` | Insert controls immediately before or after the configured toolbar actions. The latter receives `schema`, `query` and `reload`. |
+| `editor-fullscreen` | Open the shared Create and Edit forms in a fullscreen Vuetify dialog. |
+| `form-layout` | Arrange authorized editor fields in custom sections. Receives `fields`, `mode`, `draft` and `renderField`. The shared form handles validation, cancel and save. |
 | `row-actions` | Render the advertised actions and invoke `run(action)`. |
 | `field-<id>` | Override one editor. The slot receives `field`, `draft`, `value`, `set` and `mode`. |
 | `before-fields`, `after-fields`, `form-actions` | Add sections or replace the form buttons. A submit button uses the same validation and save path. |
@@ -85,7 +122,13 @@ The consuming skeleton imports these declarations from the package. It owns its 
 | `useGrid(source)` | Own the full layout. The composable exposes schema, rows through `page`, headers, query, actions, loading/error state and `load(changes, fresh)`. |
 | `GomniumLogin` | Supply a `login(credentials)` function and handle `authenticated`. Slots include `heading`, `before-fields`, `submit` and `footer`. |
 
-For a two-level sidebar, pass `applications: NavigationApplication[]` to `GomniumLayout`. Each entry supplies an `id`, `title`, `icon` and a nested `items` tree. Bind `v-model:application` to select the application and handle `@select` to navigate to a page. The desktop toggle hides the contextual menu while keeping application icons available. On mobile, both levels share a temporary drawer.
+Use `<GomniumPageActions :refresh="reload" :busy="loading" />` in a page header to align Refresh at the trailing edge. Place an overflow menu in its default slot to render it immediately after Refresh.
+
+Use `compact-header` for a 48px app bar with a bottom divider. Use the `rail-brand` slot for the application mark and the `brand` slot for the active page title.
+
+Enable `initials-rail` on `GomniumLayout` to keep a 48px menu beside the application rail when collapsed on desktop. Entries display their configured `icon` or the first letter of their title.
+
+For a two-level sidebar, pass `applications: NavigationApplication[]` to `GomniumLayout`. Each entry supplies an `id`, `title`, `icon` and a nested `items` tree. Bind `v-model:application` to select the application and handle `@select` to navigate to a page. The desktop toggle hides the contextual menu while keeping application icons available. On mobile, both levels share a temporary drawer. Set `full-width-header` on `GomniumLayout` to place the app bar above the drawer. The bar uses the active theme and displays the `drawer-brand` slot beside the application title on larger screens.
 
 Use the `drawer-brand` slot for a logo at the top of the contextual drawer. It receives the selected `application` and defaults to its title. Every `items` or `children` array accepts ordinary pages, section headers and dividers in display order. For example:
 
@@ -128,3 +171,20 @@ The transport and projection helpers are plain ES modules, available from `@gomn
 ## Version 0.2 scope
 
 The implementation targets local Gomnium revision `716a36b` and skeleton revision `06e3677`. It provides the built-in local account flow and column quick filters used by the skeleton. Applications supply additional login providers, compound filter UIs, custom action handlers, and translations as needed. The legacy gofer-vue interface is a design reference. Its component and router APIs are independent of this package.
+
+### Page editors and personal layouts
+
+Use `editor-presentation="page"` on `GomniumGrid` to open its schema-driven create and edit forms in the grid's content area. The default presentation is a dialog. Both presentations validate and submit through the same grid action. Save becomes available when the update payload contains a writable change. Reverting the edit disables it again.
+
+```vue
+<GomniumGrid :source="source" :detail-route="detailRoute"
+  editor-presentation="page" :editor-layout-user="session.user.id" />
+```
+
+Open the three-dot menu in the editor header and choose **Arrange fields** to name groups, choose one to three columns and move fields by dragging or using the move controls. Drag a group by its grip or use its up and down buttons to move all its fields together. Use the arrangement toolbar to add groups or choose **Done** to apply the layout. In arrangement mode, confirming **Restore default layout** clears this layout preference and returns the fields to their original schema order in one column. Any unsaved record edits are kept. With an editor layout user ID it is remembered in this browser per user, grid and editor mode. Layout preferences store field IDs and group settings. Form values stay in the normal record draft. Keyboard navigation follows the displayed order, including when columns stack on narrow screens.
+
+To supply a custom form body, use the `editor-fields` slot with `fields`, `mode` and the mutable `draft`. For example, render your own component with `<template #editor-fields="{ fields, draft }"><EmployeeFields :fields="fields" :draft="draft" /></template>`. The surrounding editor still owns validation, cancel and save. For a completely separate page, a host can also handle the edit action and call its configured grid source directly.
+
+Use `GomniumNotice` for persistent inline notices. Its `type` controls the severity icon, the default slot contains the message, and the optional `append` slot holds the action.
+
+The application host uses browser history for page URLs such as `/directory/departments`. Configure your web server to serve the application shell for frontend paths. For a subdirectory deployment, pass its mount path after the browser argument to `useApplicationHost`. Existing `?page=` bookmarks are updated in place once the session makes the page available.

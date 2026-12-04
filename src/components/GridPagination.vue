@@ -43,7 +43,7 @@ function resize(event: Event) {
 .gm-pagination, .gm-size, .gm-page-status, .gm-page-buttons { display:flex; align-items:center; }
 .gm-pagination { flex-wrap:wrap; justify-content:flex-end; gap:.5rem 1.25rem; padding:.45rem .65rem; font-size:.85rem; }
 .gm-size, .gm-page-status { gap:.65rem; }
-.gm-size select { appearance:auto; cursor:pointer; padding:.3rem; color:inherit; background-color:rgb(var(--v-theme-surface)); border-bottom:1px solid currentColor; }
+.gm-size select { appearance:auto; cursor:pointer; height:1.625rem; font-size:.8125rem; padding:0 .25rem; color:inherit; background-color:rgb(var(--v-theme-surface)); border-bottom:1px solid currentColor; }
 .gm-page-status { flex-wrap:wrap; font-variant-numeric:tabular-nums; }
 .gm-page-status > span + span { padding-inline-start:.65rem; border-inline-start:1px solid rgba(var(--v-border-color),.22); }
 .gm-page-buttons :deep(.v-btn) { width:2.25rem; height:2.25rem; background:transparent; box-shadow:none; color:inherit; }

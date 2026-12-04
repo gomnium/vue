@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import type { GridSource, GridSchema, GridPage, GridRow, GridQuery } from './types.js'
 import { actionsFor, columns, messageOf } from './core.js'
 
-export function useGrid(source: GridSource) {
+export function useGrid(source: GridSource, initialize?: (schema: GridSchema) => GridQuery) {
   const schema = shallowRef<GridSchema | null>(null), page = shallowRef<GridPage | null>(null)
   const busy = ref(false), error = ref('')
   const query = ref<GridQuery>({})
@@ -17,7 +17,8 @@ export function useGrid(source: GridSource) {
     const { signal } = controller
     busy.value = true
     error.value = ''
-    if (!background) page.value = null
+    const retainPage = !fresh && ('sort' in changes || 'q' in changes || 'filters' in changes)
+    if (!background && !retainPage) page.value = null
     try {
       if (fresh || !schema.value) {
         projected.value = []
@@ -25,7 +26,7 @@ export function useGrid(source: GridSource) {
         if (signal.aborted) return
         if (next.version !== '1') throw new Error('Unsupported Gomnium grid version')
         schema.value = next
-        query.value = { page: 1, pageSize: next.grid.pageSize, sort: next.defaultSort || [] }
+        query.value = { page: 1, pageSize: next.grid.pageSize, ...initialize?.(next) }
       }
       Object.assign(query.value, changes)
       const result = await source.query(query.value, signal)
@@ -42,7 +43,10 @@ export function useGrid(source: GridSource) {
       projected.value = result.columns ?? schema.value.columns
       page.value = result
     } catch (e) {
-      if (!signal.aborted) error.value = messageOf(e)
+      if (!signal.aborted) {
+        if (retainPage) page.value = null
+        error.value = messageOf(e)
+      }
     } finally {
       if (!signal.aborted) busy.value = false
     }

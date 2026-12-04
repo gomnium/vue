@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayValue } from '../core.js'
 import { useTranslate } from '../locale.js'
 import { computed, ref } from 'vue'
 import { VCheckbox, VSelect, VTextarea, VTextField } from 'vuetify/components'
@@ -15,7 +16,7 @@ const inputTypes: Partial<Record<FieldType, string>> = { integer: 'number', floa
   datetime: 'datetime-local', time: 'time', decimal: 'text' }
 const inputType = computed(() => f.value.inputType || inputTypes[f.value.type] || 'text')
 const rules = computed(() => [
-  (v: unknown) => !f.value.required || (v !== null && v !== undefined && v !== '') || t('ui.required', 'Required'),
+  (v: unknown) => !f.value.required || (v != null && (typeof v !== 'string' || !!v.trim()) && (!Array.isArray(v) || v.length > 0)) || t('ui.required', 'Required'),
   (v: unknown) => !Array.isArray(v) || v.length >= (f.value.minSelections || 0) || t('ui.select_more', 'Select more values'),
   (v: unknown) => !Array.isArray(v) || f.value.maxSelections == null || v.length <= f.value.maxSelections || t('ui.too_many', 'Too many selections')
 ])
@@ -58,7 +59,8 @@ const inputValue = computed(() => {
 })
 </script>
 <template>
-  <component v-if="custom" :is="custom" :field="field" :label="label" :aria-required="field.required || undefined" :model-value="modelValue" :source="source" @update:model-value="set" />
+  <VTextField v-if="field.readOnly" :label="label" :model-value="displayValue(modelValue)" readonly hide-details="auto" />
+  <component v-else-if="custom" :is="custom" :field="field" :label="label" :aria-required="field.required || undefined" :model-value="modelValue" :source="source" @update:model-value="set" />
   <RelationSelect v-else-if="field.relation?.optionsRoute" v-bind="bind" :field="field" :source="source" :model-value="relationValue" @update:model-value="set" />
   <VSelect v-else-if="field.type === 'enum' || field.type === 'set'" v-bind="bind" :model-value="enumValue"
     item-title="label" item-value="value" :items="(field.values ?? field.choices?.map(c => c.value) ?? []).map(value => ({ value, label: t(field.choices?.find(c => c.value === value)?.labelKey, value) }))" :multiple="field.type === 'set'" :clearable="field.nullable" @update:model-value="set" />

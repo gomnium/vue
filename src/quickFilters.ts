@@ -34,7 +34,20 @@ export function quickExpression(field: GridField, input: QuickFilterInput,
   const ops = field.filterOperators || []
   const term = (op: string, value: unknown) => filterExpression(field, op, value, translate)
   if (control === 'range') {
-    const from = input.from && timeValue(field, input.from)
+    const dateTime = field.type === 'datetime'
+    const from = input.from && timeValue(field, dateTime && input.from.length === 10 ? input.from + 'T00:00' : input.from)
+    if (dateTime && input.to?.length === 10) {
+      // Local midnight on the following day also handles 23- and 25-hour days.
+      const next = new Date(input.to + 'T00:00')
+      next.setDate(next.getDate() + 1)
+      if (from && from >= next.toISOString()) throw new Error(translate('ui.range_order', 'From must be before or equal to To.'))
+      if (ops.includes('before') && (!from || (ops.includes('eq') && ops.includes('after')))) {
+        const upper = term('before', next.toISOString())
+        return from ? { and: [{ or: [term('eq', from), term('after', from)] }, upper] } : upper
+      }
+      if (from) return term('between', [from, new Date(+next - 1).toISOString().replace('.999Z', '.999999Z')])
+      throw new Error(translate('ui.range_both', 'Enter both ends of the range.'))
+    }
     const to = input.to && timeValue(field, input.to)
     if (from && to) {
       if (from > to) throw new Error(translate('ui.range_order', 'From must be before or equal to To.'))

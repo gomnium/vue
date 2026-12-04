@@ -2,6 +2,7 @@
 import { useTranslate } from '../locale.js'
 import { computed } from 'vue'
 import { VDefaultsProvider, VSelect, VTextField } from 'vuetify/components'
+import GridDateRangeFilter from './GridDateRangeFilter.vue'
 import GridTemporalInput from './GridTemporalInput.vue'
 import RelationSelect from './RelationSelect.vue'
 import { quickControl, type QuickFilterInput } from '../quickFilters.js'
@@ -25,7 +26,8 @@ function setValue(value: boolean | OptionValue | OptionValue[] | null) { emit('c
 </script>
 <template>
   <div v-if="control" class="gm-quick-field">
-    <template v-if="control === 'range'">
+    <GridDateRangeFilter v-if="control === 'range' && field.type !== 'time'" :field="field" :input="input" :label="label" @change="emit('change', $event)" />
+    <template v-else-if="control === 'range'">
       <GridTemporalInput v-for="side in (['from','to'] as const)" :key="side" variant="outlined" density="compact" hide-details
         :type="field.type" :label="side === 'from' ? t('ui.from','From') : t('ui.to','To')" :aria-label="label + ' ' + side"
         :model-value="input[side]" @update:model-value="emit('change', { ...input, [side]: $event || '' })" />
@@ -41,6 +43,7 @@ function setValue(value: boolean | OptionValue | OptionValue[] | null) { emit('c
   </div>
 </template>
 <style scoped>
-.gm-quick-field { min-width:7.5rem; padding-block:.3rem; display:grid; gap:.25rem; }
+.gm-quick-field { display:grid; gap:.25rem; }
+.gm-quick-field { min-width:7.5rem; padding-block:.3rem; }
 .gm-quick-field :deep(.v-field) { --v-input-control-height:2rem; --v-field-input-padding-top:.2rem; --v-field-input-padding-bottom:.2rem; font-size:.85rem; }
 </style>

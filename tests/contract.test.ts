@@ -114,6 +114,14 @@ test('quick dates use inclusive open and closed ranges and normalize local datet
   assert.deepEqual(quickExpression(date, { to }), { or: [
     { field: date.id, operator: 'eq', value: to }, { field: date.id, operator: 'before', value: to }] })
   assert.throws(() => quickExpression(date, { from: to, to: from }))
+  const timestamp = { ...date, type: 'datetime' as const }
+  const midnight = new Date('2026-03-29T00:00').toISOString()
+  const nextMidnight = new Date('2026-03-30T00:00').toISOString()
+  const lower = { or: ['eq', 'after'].map(operator => ({ field: date.id, operator, value: midnight })) }
+  const upper = { field: date.id, operator: 'before', value: nextMidnight }
+  assert.deepEqual(quickExpression(timestamp, { from: '2026-03-29' }), lower)
+  assert.deepEqual(quickExpression(timestamp, { to: '2026-03-29' }), upper)
+  assert.deepEqual(quickExpression(timestamp, { from: '2026-03-29', to: '2026-03-29' }), { and: [lower, upper] })
   const local = '2026-06-07T13:15'
   const instant = new Date(local).toISOString()
   assert.deepEqual(quickExpression({ ...date, type: 'datetime' }, { from: local }), { or: [

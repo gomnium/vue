@@ -41,6 +41,8 @@ export function gridSource(client: Client, resource: Resource): GridSource {
   const base = resource.base || `/api/grids/${encodeURIComponent(resource.id)}`
   const routes = resource.routes || {}
   return {
+    ...(resource.viewSchemas ? { viewSchema: (view: EditMode | 'detail', signal?: AbortSignal) =>
+      client.request<GridSchema>(base + '/schema/view/' + view, { signal }) } : {}),
     schema: signal => client.request(base + '/schema', { signal }),
     query: (body, signal) => client.request(base + '/query', { method: 'POST', body, signal }),
     supports: name => typeof name === 'string' && Object.hasOwn(routes, name),
@@ -73,8 +75,12 @@ export function actionsFor(schema: GridSchema, page: GridPage, row?: GridRow | n
   })
 }
 
-export function formFields(schema: GridSchema, mode: EditMode) {
-  return schema.fields.filter(f => f.views[mode] && !f.primary && !f.readOnly)
+export function formFields(schema: GridSchema, mode: EditMode, record: Values = {}) {
+  return schema.fields.flatMap<GridField>(f => {
+    if (f.views[mode] && !f.primary && !f.readOnly) return [{ ...f, required: f.required || f.roleRequired?.[mode] }]
+    if (mode === 'update' && (f.views.detail || f.views.table) && Object.hasOwn(record, f.id)) return [{ ...f, readOnly: true }]
+    return []
+  })
 }
 
 export function initialDraft(fields: GridField[], record: Values = {}): Values {
