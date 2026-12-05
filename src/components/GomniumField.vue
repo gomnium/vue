@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { displayValue } from '../core.js'
+import { displayFieldValue } from '../core.js'
 import { useTranslate } from '../locale.js'
 import { computed, ref } from 'vue'
 import { VCheckbox, VSelect, VTextarea, VTextField } from 'vuetify/components'
@@ -11,10 +11,20 @@ const t = useTranslate()
 const props = defineProps<{ field: GridField; modelValue?: unknown; source: GridSource; renderers?: Record<string, Component> }>()
 const emit = defineEmits<{ 'update:modelValue': [value: unknown] }>()
 const f = computed(() => props.field)
-const custom = computed(() => (f.value.component && props.renderers?.[f.value.component]) || props.renderers?.[f.value.type])
+const custom = computed(() => {
+  const { renderers } = props
+  const { component, type } = f.value
+  if (renderers && component && Object.hasOwn(renderers, component)) return renderers[component]
+  if (renderers && Object.hasOwn(renderers, type)) return renderers[type]
+})
 const inputTypes: Partial<Record<FieldType, string>> = { integer: 'number', float: 'number', date: 'date',
   datetime: 'datetime-local', time: 'time', decimal: 'text' }
-const inputType = computed(() => f.value.inputType || inputTypes[f.value.type] || 'text')
+const inputType = computed(() => {
+  const { inputType, component, type } = f.value
+  if (inputType && ['text', 'email', 'tel', 'url', 'search', 'password', 'number'].includes(inputType)) return inputType
+  if (type === 'string' && component === 'email') return 'email'
+  return inputTypes[type] || 'text'
+})
 const rules = computed(() => [
   (v: unknown) => !f.value.required || (v != null && (typeof v !== 'string' || !!v.trim()) && (!Array.isArray(v) || v.length > 0)) || t('ui.required', 'Required'),
   (v: unknown) => !Array.isArray(v) || v.length >= (f.value.minSelections || 0) || t('ui.select_more', 'Select more values'),
@@ -59,7 +69,7 @@ const inputValue = computed(() => {
 })
 </script>
 <template>
-  <VTextField v-if="field.readOnly" :label="label" :model-value="displayValue(modelValue)" readonly hide-details="auto" />
+  <VTextField v-if="field.readOnly" :label="label" :model-value="displayFieldValue(field, modelValue)" readonly hide-details="auto" />
   <component v-else-if="custom" :is="custom" :field="field" :label="label" :aria-required="field.required || undefined" :model-value="modelValue" :source="source" @update:model-value="set" />
   <RelationSelect v-else-if="field.relation?.optionsRoute" v-bind="bind" :field="field" :source="source" :model-value="relationValue" @update:model-value="set" />
   <VSelect v-else-if="field.type === 'enum' || field.type === 'set'" v-bind="bind" :model-value="enumValue"

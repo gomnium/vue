@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { VBtn, VCard, VCardActions, VCardText, VDialog } from 'vuetify/components'
+import { useUnsavedChanges } from '../navigationGuard.js'
 import { useTranslate } from '../locale.js'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean; title: string; width?: number; fullscreen?: boolean; closeIcon?: boolean; dirty?: boolean; busy?: boolean
 }>(), { width: 620 })
+useUnsavedChanges(() => props.modelValue && !!props.dirty, () => props.modelValue && !!props.busy)
 const emit = defineEmits<{ close: [] }>()
 const t = useTranslate()
 const titleId = useId()

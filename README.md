@@ -4,11 +4,11 @@ A TypeScript client with Vue 3 and Vuetify 4 components for the Gomnium Grid v1 
 
 ## Run the example application
 
-Clone or fork [Gomnium Skeleton](https://github.com/gomnium/Skeleton) for a working Go API, Vue application, database setup and Air workflow. Its `frontend/` directory owns the navigation, branding, resource routes and employee forms.
+Clone or fork [Gomnium Skeleton](https://github.com/gomnium/Skeleton) for a working Go API, Vue application, database setup and Air workflow. Its `frontend/` directory supplies branding, module registration and employee-specific display choices.
 
 Sortable headers cycle through ascending, descending and cleared. Click another header to add a sort. Numbered badges show priority, and removing a sort renumbers the remaining fields.
 
-The **Quick filter** button opens a row under the column headings. Filters apply together as you type. Dates accept an inclusive From/To range, numeric fields use numeric inputs, and choice fields use dropdowns. Hiding the row preserves its filters. **Clear quick filters** resets the column inputs. Resource actions sit below the heading on the left and filter controls sit on the right. Data rows expose `gm-row-odd` and `gm-row-even` classes for application styling.
+The **Quick filter** button opens a row under the column headings. Filters apply together as you type. Dates accept an inclusive From/To range, numeric fields use numeric inputs, and choice fields use dropdowns. Hiding the row clears its filters. When a grid keeps its filter row visible, **Clear quick filters** resets the inputs. Resource actions sit below the heading on the left and filter controls sit on the right. Data rows expose `gm-row-odd` and `gm-row-even` classes for application styling.
 
 ## Build and check the library
 
@@ -58,7 +58,26 @@ const source = gridSource(createClient(), employees)
 </template>
 ```
 
-For the skeleton's exact write DTO, also pass the `prepareForm` adapter in the skeleton’s `frontend/App.vue`. When switching resources, key the grid by resource ID. The mounted grid owns its pending requests and form state.
+### Use a grid registered on the server
+
+In an application that publishes grid page descriptors, pass the host's page properties to `GomniumGridPage`. It looks up the component in the current application's authorized pages. The server determines the route names, URL, key format, available actions and writable fields. You can also pass an explicit `resource`.
+
+```vue
+<script setup lang="ts">
+import { GomniumGridPage, type ApplicationViewProps } from '@gomnium/vue'
+const props = defineProps<ApplicationViewProps>()
+</script>
+
+<template>
+  <GomniumGridPage v-bind="props">
+    <template #cell-status="{ value }"><strong>{{ value }}</strong></template>
+  </GomniumGridPage>
+</template>
+```
+
+The page forwards the grid's slots and attributes. To show an email input for a string field, declare `grid.FieldOptions{ID: "contact", Component: "email"}` on the server. This hint changes the input control only. Keep address validation in the write handler. A registered custom renderer takes precedence. Unknown component names fall back to the standard control for the field type.
+
+Use `prepareForm` or `beforeSave` for additional domain rules. The standard form already handles authorized single and multiple relation assignments. Changing the source cancels outstanding reads and clears the previous editor and query.
 
 The package exports the Go wire types, `GridSource`, `FormContext`, `GridSlots`, and mutation hook types.
 Custom cells receive a typed row and an `unknown` value because each backend schema can describe different fields.
@@ -114,15 +133,17 @@ This example groups the employee name fields, then renders the remaining fields 
 | `filters` | Submit a Gomnium filter expression with `apply(expression)`. An optional application-provided UI can submit nested `and` / `or` expressions. |
 | `confirmation` | Customize confirmation text for deletes and actions marked `confirm`. |
 | `renderers` | Map an allowed schema component hint or a field type to an app-owned Vue component. It receives `field`, `source` and `v-model`. |
-| `prepareForm({ fields, record, schema, mode })` | Return the field list and record used by an editor. Narrow to the backend write DTO, or map an explicitly authorized relation input. |
+| `prepareForm({ fields, record, schema, mode })` | Customize the authorized field list and record after standard relation projection. |
 | `beforeSave(body, editor)` | Return a transformed payload or throw a validation error. Supports async validation. |
 | `handlers` | Map an action ID to an async function receiving `{ action, row, selected, source, signal }`. The grid checks advertised availability before invoking it and refreshes after success. Selected values are row keys on the current page. |
 | `label(key, fallback)` | Resolve grid headings, column labels and action captions through the application's translations. |
 | `saved`, `deleted`, `action` events | Handle completed mutations or custom actions in the app. |
-| `useGrid(source)` | Own the full layout. The composable exposes schema, rows through `page`, headers, query, actions, loading/error state and `load(changes, fresh)`. |
+| `useGrid(source)` | Own the full layout. The composable exposes schema, rows through `page`, headers, query, actions, loading/error state, `load(changes, fresh)` and `replaceSource(next)`. |
 | `GomniumLogin` | Supply a `login(credentials)` function and handle `authenticated`. Slots include `heading`, `before-fields`, `submit` and `footer`. |
 
 Use `<GomniumPageActions :refresh="reload" :busy="loading" />` in a page header to align Refresh at the trailing edge. Place an overflow menu in its default slot to render it immediately after Refresh.
+
+For another view that needs regular reads, use `usePolling(async ({ signal }) => { ... }, { interval: 10000 })` inside setup. The interval is in milliseconds. Check `signal.aborted` before displaying a result. Ticks skip hidden tabs, paused views and outstanding requests. Call `refresh()` to supersede a pending read. The optional `active` and `paused` callbacks control scheduling. The returned `error` ref captures failed reads. Use this helper for reads only.
 
 Use `compact-header` for a 48px app bar with a bottom divider. Use the `rail-brand` slot for the application mark and the `brand` slot for the active page title.
 
@@ -157,20 +178,24 @@ A date field uses the browser's calendar through Vuetify. Enums and sets use sel
 | Operation | Skeleton contract |
 | --- | --- |
 | Authenticate | POST `/api/auth/login` with `{identifier,password}`, then GET `/api/auth/me`. Logout uses POST `/api/auth/logout`. |
-| Discover a grid | GET `/api/grids/{resource}/schema`. Honor the user's field views, presentation flags, named actions and available operators. |
-| Query | POST `/api/grids/{resource}/query` with one-based `page`, `pageSize`, `q`, `sort` and optional `filters`. Headers use the API projection, and rows use `row.values`. |
+| Discover a grid | GET `/api/{resource}/grid/schema`. Honor the user's field views, presentation flags, named actions and available operators. |
+| Query | POST `/api/{resource}/grid/query` with one-based `page`, `pageSize`, `q`, `sort` and optional `filters`. Headers use the API projection, and rows use `row.values`. |
 | Execute an action | Intersect schema and page descriptors with row availability for row actions, then resolve the route name through the application registry. |
 | Edit | GET the bound detail route, allow fields from `views.update`, PATCH changed fields. Explicit null clears a nullable value and omission preserves it. |
 | Create | Use `views.create` and schema defaults, then POST accepted fields. |
 | Options | POST the relation's bound options route with `{page,q}`. The target grid chooses its default page size. |
 
-In the reviewed backend, the schema publishes route **names**. Resource navigation, HTTP methods, path templates and write DTO mappings live in the skeleton’s `frontend/resources.ts`. The generic package treats row keys as opaque. Only the skeleton adapter decodes its integer identity. The controller grants project assignment writes separately and expects `project_ids`. The adapter checks the corresponding session permission and excludes the control if an existing collection is incomplete. Edits to unrelated fields then preserve all assignments.
+Use `resolveGridPage(session, page, application)` to find a built-in page by its component ID. Omit `application` for standalone pages. Pass the returned page's `grid` and `gridResource` to `gridPageResource` to build named bindings for `gridSource`.
+
+- A standard descriptor with `viewSchemas: true` supports operation-specific schemas. For `keyFormat: "g1"`, the client validates the tuple size and each key type before building a record path. Integer IDs stay strings. For `"raw"`, the client accepts one opaque path segment.
+- The stock page renders custom, table-only descriptors without editor actions. Older descriptors with a keyed GET `record` detail route and no capability fields retain the original typed-key behavior.
+- `projectAssignments` uses the assignment's input, value and label fields and its permissions for the current operation. Editing a collection requires a complete projection with `hasMore: false`. Missing or malformed summaries stay read-only. Clearing all selections submits an empty list. Leaving the field unchanged preserves the assignment.
 
 The transport and projection helpers are plain ES modules, available from `@gomnium/vue/core`. A React or Angular implementation can consume the same API and these helpers. The Go backend has no dependency on the UI toolkit.
 
 ## Version 0.2 scope
 
-The implementation targets local Gomnium revision `716a36b` and skeleton revision `06e3677`. It provides the built-in local account flow and column quick filters used by the skeleton. Applications supply additional login providers, compound filter UIs, custom action handlers, and translations as needed. The legacy gofer-vue interface is a design reference. Its component and router APIs are independent of this package.
+The implementation provides the built-in local account flow and column quick filters used by the skeleton. Applications supply additional login providers, compound filter UIs, custom action handlers, and translations as needed. The legacy gofer-vue interface is a design reference. Its component and router APIs are independent of this package.
 
 ### Page editors and personal layouts
 

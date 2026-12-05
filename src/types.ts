@@ -7,7 +7,15 @@ export type FieldType = 'string' | 'text' | 'integer' | 'float' | 'decimal' | 'b
   'date' | 'time' | 'datetime' | 'enum' | 'set' | 'uuid' | 'json' | 'relation'
 export type OptionValue = string | number
 export interface Option { value: OptionValue; label: string }
+export interface RelationAssignment {
+  input: string
+  valueField: string
+  labelField: string
+  create?: boolean
+  update?: boolean
+}
 export interface Relation {
+  assignment?: RelationAssignment
   kind?: string
   target?: string
   optionsRoute?: string
@@ -63,6 +71,7 @@ export interface GridField {
 }
 export interface Availability { enabled: boolean; reasonKey?: string }
 export interface GridAction extends Availability {
+  label?: string
   viewRoute?: string
   id: string
   placement: Placement
@@ -115,13 +124,20 @@ export interface GridPage {
 export interface OptionPage { options: Option[]; pagination: Pagination }
 export type DateFormat = 'locale' | 'dd.MM.yyyy' | 'yyyy-MM-dd' | 'dd/MM/yyyy' | 'MM/dd/yyyy'
 export interface Preferences { language: string; dateFormat: DateFormat }
-export interface GridPageResource { base:string; detail?:string; routes:Record<string,{method:string; operation:string; keys?:string[]}> }
+export interface GridPageResource {
+  base: string
+  detail?: string
+  keyFormat?: 'g1' | 'raw'
+  viewSchemas?: boolean
+  routes: Record<string, { method: string; operation: string; keys?: string[]; keyTypes?: string[] }>
+}
 export interface Session { pages?: Record<string,{ id:string; title:string; permission:string; grid?:string; gridResource?:GridPageResource; path?:string; component?:string; builtin?:boolean; customTitle?:boolean }[]>; preferences?: Preferences; user: { id: string }; permissions: string[]; applications?: { id: string; api: number }[] }
 export interface Credentials { identifier: string; password: string }
 export interface RequestOptions { signal?: AbortSignal; method?: string; body?: unknown }
 export interface ClientOptions {
   fetch?: typeof fetch
   onUnauthorized?: () => void
+  sessionEpoch?: () => number
   auth?: { me: string; login: string; logout: string }
 }
 export interface Client {

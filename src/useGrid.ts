@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import type { GridSource, GridSchema, GridPage, GridRow, GridQuery } from './types.js'
-import { actionsFor, columns, messageOf } from './core.js'
+import { actionsFor, columns, messageOf } from './core.ts'
 
 export function useGrid(source: GridSource, initialize?: (schema: GridSchema) => GridQuery) {
   const schema = shallowRef<GridSchema | null>(null), page = shallowRef<GridPage | null>(null)
@@ -9,6 +9,17 @@ export function useGrid(source: GridSource, initialize?: (schema: GridSchema) =>
   const projected = shallowRef<string[]>([])
   let pending: AbortController | undefined
   onScopeDispose(() => pending?.abort())
+
+  function replaceSource(next: GridSource) {
+    pending?.abort()
+    source = next
+    schema.value = null
+    page.value = null
+    query.value = {}
+    projected.value = []
+    busy.value = false
+    error.value = ''
+  }
 
   async function load(changes: GridQuery = {}, fresh = false, background = false): Promise<void> {
     pending?.abort()
@@ -53,5 +64,5 @@ export function useGrid(source: GridSource, initialize?: (schema: GridSchema) =>
   }
   const headers = computed(() => schema.value ? columns(schema.value, { columns: projected.value }) : [])
   const actions = (row?: GridRow) => page.value && schema.value ? actionsFor(schema.value, page.value, row) : []
-  return { schema, page, query, headers, busy, error, actions, load }
+  return { schema, page, query, headers, busy, error, actions, load, replaceSource }
 }
