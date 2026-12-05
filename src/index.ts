@@ -3,6 +3,7 @@ export type * from './slots.js'
 export * from './core.js'
 export { gridViewRoutes } from './gridRoutes.js'
 export { useGrid } from './useGrid.js'
+export { usePolling } from './usePolling.js'
 export { default as GomniumGrid } from './components/GomniumGrid.vue'
 export { default as GomniumField } from './components/GomniumField.vue'
 export { default as GomniumEditor } from './components/GomniumEditor.vue'
@@ -26,3 +27,9 @@ export { default as GomniumEditPage } from './components/GomniumEditPage.vue'
 
 export { default as GomniumNotice } from './components/GomniumNotice.vue'
 export { default as GomniumNavigationItems } from './components/GomniumNavigationItems.vue'
+
+export { useUnsavedChanges, useNavigationRequest, type NavigationGuard } from './navigationGuard.js'
+
+export { default as GomniumAppearanceButton } from './components/GomniumAppearanceButton.vue'
+export * from './session.js'
+export { GomniumPageOutlet, usePageTitle } from './pageOutlet.js'

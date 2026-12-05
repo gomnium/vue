@@ -7,8 +7,12 @@ import { VApp, VAppBar, VBtn, VDivider, VList, VMain, VNavigationDrawer } from '
 import type { NavigationApplication, NavigationEntry, NavigationItem } from '../types.js'
 import GomniumNavigationItems from './GomniumNavigationItems.vue'
 
+import { provideNavigationGuard, type NavigationGuard } from '../navigationGuard.js'
+import GomniumConfirmDialog from './GomniumConfirmDialog.vue'
+
 const t = useTranslate()
-const props = withDefaults(defineProps<{ items?: NavigationEntry[]; applications?: NavigationApplication[]; active?: string; barColor?: string; fullWidthHeader?: boolean; initialsRail?: boolean; compactHeader?: boolean }>(), { items: () => [], applications: () => [] })
+const props = withDefaults(defineProps<{ navigationGuard?: NavigationGuard; items?: NavigationEntry[]; applications?: NavigationApplication[]; active?: string; barColor?: string; fullWidthHeader?: boolean; initialsRail?: boolean; compactHeader?: boolean }>(), { items: () => [], applications: () => [] })
+const { open: confirmLeave, request, discard } = provideNavigationGuard(props.navigationGuard)
 const emit = defineEmits<{ select: [id: string] }>()
 const { smAndDown } = useDisplay()
 const rail = defineModel<boolean>('rail', { default: false })
@@ -33,20 +37,26 @@ function firstPage(items: NavigationEntry[]): NavigationItem | undefined {
   }
 }
 function chooseApp(app: NavigationApplication) {
-  if (currentApp.value?.id !== app.id) {
+  if (currentApp.value?.id === app.id) {
+    rail.value = false
+    return
+  }
+  request(() => {
     application.value = app.id
+    rail.value = false
     const first = firstPage(app.items)
     if (first) emit('select', first.id)
-  }
-  rail.value = false
+  })
 }
 function toggleNavigation() {
   if (smAndDown.value) mobileOpen.value = !mobileOpen.value
   else rail.value = !rail.value
 }
 function select(id: string) {
-  mobileOpen.value = false
-  emit('select', id)
+  request(() => {
+    mobileOpen.value = false
+    emit('select', id)
+  })
 }
 </script>
 <template>
@@ -99,6 +109,10 @@ function select(id: string) {
       </div>
     </VNavigationDrawer>
     <VMain class="gm-main"><div class="gm-content"><slot /></div></VMain>
+    <GomniumConfirmDialog v-if="confirmLeave" v-model="confirmLeave" :title="t('ui.discard_title','Discard changes?')"
+      :cancel-label="t('ui.keep_editing','Keep editing')" :confirm-label="t('ui.discard','Discard changes')" destructive @confirm="discard">
+      {{ t('ui.discard_message','Your edits have not been saved.') }}
+    </GomniumConfirmDialog>
   </VApp>
 </template>
 <style scoped>

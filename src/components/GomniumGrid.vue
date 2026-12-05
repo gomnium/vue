@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import { usePageTitle } from '../pageOutlet.js'
 import { useGomniumDateFormat } from '../preferences.js'
 import { useTranslate } from '../locale.js'
 import { gridViewRoutes } from '../gridRoutes.js'
 import { inject, computed, onMounted, onScopeDispose, ref, shallowRef, watch, h } from 'vue'
 import GomniumEditPage from "./GomniumEditPage.vue"
 import { VIcon, VAlert, VBtn, VCheckboxBtn, VProgressLinear, VDataTableServer, VCard, VTextField } from 'vuetify/components'
-import { actionsFor, columns, displayValue, formFields, maxSortFields, nextSort, messageOf } from '../core.js'
+import { actionsFor, columns, displayValue, displayFieldValue, formFields, projectAssignments, maxSortFields, nextSort, messageOf } from '../core.js'
+import { pushRoute, useUnsavedChanges } from '../navigationGuard.js'
 import { useFilterMemory } from '../filterMemory.js'
 import { useGrid } from '../useGrid.js'
 import GomniumConfirmDialog from './GomniumConfirmDialog.vue'
@@ -39,10 +41,11 @@ const props = defineProps<{
 }>()
 const label = (key: string | undefined, fallback: string) => props.label?.(key, fallback) ?? t(key, fallback)
 const emit = defineEmits<{ saved: [mode: EditMode]; deleted: [row: GridRow]; refreshed: []; action: [context: ActionContext] }>()
+const showPageTitle = usePageTitle()
 const slots = defineSlots<GridSlots>()
 type Dialog = EditorState | { kind: 'details'; fields: GridField[]; action: GridAction; record: Values; row?: GridRow } |
   { kind: 'confirm'; action: GridAction; row?: GridRow }
-const { schema, page, headers, query, error, busy, actions, load } = useGrid(props.source, initializeFilters)
+const { schema, page, headers, query, error, busy, actions, load, replaceSource } = useGrid(props.source, initializeFilters)
 const dialog = shallowRef<Dialog | null>(null), notice = ref('')
 const selected = ref<string[]>([]), acting = ref(false)
 let controller: AbortController | undefined
@@ -132,12 +135,29 @@ function toggleQuick() {
   remember()
   applyFilters()
 }
-onMounted(async () => {
-  if (props.routePath) window.addEventListener('popstate', restoreView)
+async function openPage() {
   if (props.routePath && window.location.pathname !== props.routePath) await restoreView()
   else await reload({}, true)
+}
+onMounted(() => {
+  window.addEventListener('popstate', restoreView)
+  void openPage()
 })
-onScopeDispose(() => { if (props.routePath) window.removeEventListener('popstate', restoreView) })
+onScopeDispose(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('popstate', restoreView)
+})
+watch([() => props.source, () => props.routePath], () => {
+  controller?.abort()
+  clearTimeout(filterTimer)
+  clearTimeout(searchTimer)
+  acting.value = false
+  dialog.value = null
+  confirmDiscard.value = false
+  selected.value = []
+  notice.value = ''
+  replaceSource(props.source)
+  void openPage()
+})
 async function refresh() {
   await load({}, false, true)
   if (!error.value) emit('refreshed')
@@ -162,8 +182,9 @@ const actionIcons = new Map([
   ['delete', '$close'],
   ['details', 'svg:M1 12s4-7.5 11-7.5S23 12 23 12s-4 7.5-11 7.5S1 12 1 12Zm2.5 0c1.8 2.6 4.8 5.5 8.5 5.5s6.7-2.9 8.5-5.5c-1.8-2.6-4.8-5.5-8.5-5.5S5.3 9.4 3.5 12ZM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z']
 ])
+const rowIcon = (action: GridAction) => action.icon || actionIcons.get(action.id)
 const captions: Record<string, string> = { details: 'View', edit: 'Edit', delete: 'Delete', create: 'Create' }
-const actionLabel = (a: GridAction) => label(a.labelKey, t('actions.' + a.id, captions[a.id] || a.id))
+const actionLabel = (a: GridAction) => label(a.labelKey, a.label || t('actions.' + a.id, captions[a.id] || a.id))
 const viewRoutes = inject(gridViewRoutes, null)
 const canRun = (a: GridAction) => a.enabled && (a.viewRoute ? viewRoutes?.has(a.viewRoute) : props.handlers?.[a.id] || (
   ['create', 'details', 'edit', 'delete'].includes(a.id) && props.source.supports(a.route) &&
@@ -175,7 +196,7 @@ function cellText(field: GridField, value: unknown): string {
   const choice = field.choices?.find(option => option.value === value)
   if (choice) return label(choice.labelKey, displayValue(value))
   if (typeof value === 'boolean') return value ? t('ui.yes', 'Yes') : t('ui.no', 'No')
-  return displayValue(value)
+  return displayFieldValue(field, value)
 }
 const actionOrder = new Map(['details', 'edit', 'delete'].map((id, index) => [id, index]))
 const rowActions = (row: GridRow) => actions(row).sort((a, b) =>
@@ -216,13 +237,16 @@ async function run(action: GridAction, row?: GridRow, confirmed = false) {
       const navigate = viewRoutes?.get(action.viewRoute)
       if (!navigate) return
       await navigate(context)
+      if (signal.aborted) return
       emit('action', context)
     } else if (props.handlers?.[action.id]) {
       await props.handlers[action.id](context)
+      if (signal.aborted) return
       emit('action', context)
       await reload()
     } else if (action.id === 'delete') {
       await props.source.call(action.route, { row, signal })
+      if (signal.aborted) return
       if (row) emit('deleted', row)
       toast?.success(t('ui.deleted', 'Record deleted.'))
       await reload()
@@ -230,14 +254,14 @@ async function run(action: GridAction, row?: GridRow, confirmed = false) {
       await openView(action, row, signal)
       if (props.routePath && dialog.value && !signal.aborted) {
         const suffix = action.id === 'create' ? 'create' : action.id + '/' + encodeURIComponent(row!.key!)
-        window.history.pushState(null, '', props.routePath + '/' + suffix)
+        pushRoute(window, props.routePath + '/' + suffix)
       }
     } else {
       throw new Error('Register an action handler for ' + action.id)
     }
   } catch (e) {
     if (!signal.aborted) { notice.value = messageOf(e); toast?.error(notice.value) }
-  } finally { acting.value = false }
+  } finally { if (!signal.aborted) acting.value = false }
 }
 async function openView(action: GridAction, row: GridRow | undefined, signal: AbortSignal) {
   const view = action.id === 'details' ? 'detail' : action.id === 'edit' ? 'update' : 'create'
@@ -249,7 +273,8 @@ async function openView(action: GridAction, row: GridRow | undefined, signal: Ab
   if (signal.aborted) return
   if (action.id === 'details') { dialog.value = { kind: 'details', fields: viewSchema.fields, action, row, record }; return }
   const mode: EditMode = action.id === 'edit' ? 'update' : 'create'
-  let form = { fields: formFields(viewSchema, mode, record), record }
+  let form = projectAssignments({ schema: viewSchema, mode, fields: formFields(viewSchema, mode, record), record },
+    route => props.source.supports(route))
   if (props.prepareForm) form = await props.prepareForm({ ...form, schema: viewSchema, mode })
   if (!signal.aborted) dialog.value = { kind: mode, action, row, ...form }
 }
@@ -279,7 +304,7 @@ async function restoreView() {
   } catch (e) {
     if (!signal.aborted) {
       toast?.error(messageOf(e))
-      window.history.replaceState(null, '', base)
+      window.history.replaceState(window.history.state, '', base)
       await reload({}, true)
     }
   } finally { if (!signal.aborted) acting.value = false }
@@ -287,15 +312,18 @@ async function restoreView() {
 function returnToTable(refresh = false) {
   dialog.value = null
   if (props.routePath && window.location.pathname !== props.routePath) {
-    window.history.pushState(null, '', props.routePath)
+    pushRoute(window, props.routePath)
     if (!page.value || refresh) void reload({}, true)
   }
 }
 async function save(body: Values) {
   const edit = dialog.value
   if (!edit || (edit.kind !== 'create' && edit.kind !== 'update')) throw new Error('Editor is closed')
+  const source = props.source
+  const signal = controller?.signal
   const payload = props.beforeSave ? await props.beforeSave(body, edit) : body
-  await props.source.call(edit.action.route, { row: edit.row, body: payload })
+  if (edit !== dialog.value || source !== props.source || signal?.aborted) throw new Error('Editor is closed')
+  await source.call(edit.action.route, { row: edit.row, body: payload, signal })
 }
 function saved() {
   const mode = dialog.value?.kind
@@ -309,6 +337,7 @@ const detailFields = computed(() => {
   return current?.kind === 'details' ? current.fields.filter(f => f.views.detail && Object.hasOwn(current.record, f.id)) : []
 })
 const pageEdit = computed(() => props.editorPresentation === 'page' && (dialog.value?.kind === 'create' || dialog.value?.kind === 'update' || (!!props.routePath && dialog.value?.kind === 'details')))
+useUnsavedChanges(() => pageEdit.value && formDirty.value, () => pageEdit.value && formBusy.value)
 const confirmDiscard = ref(false)
 function closeEditor() {
   if (!pageEdit.value) return gridDialog.value?.close()
@@ -339,10 +368,10 @@ function EditorView() {
 <template>
   <section class="gm-grid" :class="{ 'gm-panel': panel && !pageEdit }" :aria-busy="busy">
     <template v-if="schema && !pageEdit">
-      <header class="gm-heading">
+      <header v-if="slots.heading || (showPageTitle && schema.grid.showTitle) || (schema.grid.showDescription && schema.grid.description) || showRefresh || slots['heading-actions']" class="gm-heading">
         <div>
           <slot name="heading" :schema="schema">
-            <h1 v-if="schema.grid.showTitle">{{ label(schema.grid.titleKey, schema.grid.title || schema.grid.id) }}</h1>
+            <h1 v-if="showPageTitle && schema.grid.showTitle">{{ label(schema.grid.titleKey, schema.grid.title || schema.grid.id) }}</h1>
             <p v-if="schema.grid.showDescription && schema.grid.description" class="gm-description">{{ label(schema.grid.descriptionKey, schema.grid.description) }}</p>
           </slot>
         </div>
@@ -417,8 +446,8 @@ function EditorView() {
             <td v-if="group === 'actions'" class="gm-action-column"><div class="gm-actions">
               <slot name="row-actions" :row="row" :actions="rowActions(row)" :run="(a: GridAction) => run(a, row)">
                 <VBtn v-for="a in rowActions(row)" :key="a.id" variant="text" size="small" :aria-label="actionLabel(a)" :title="a.reasonKey || actionLabel(a)"
-                  :icon="actionIcons.get(a.id)"
-                  :text="actionIcons.has(a.id) ? undefined : actionLabel(a)" :disabled="acting || !canRun(a)" @click="run(a, row)" />
+                  :icon="rowIcon(a)"
+                  :text="rowIcon(a) ? undefined : actionLabel(a)" :disabled="acting || !canRun(a)" @click="run(a, row)" />
               </slot>
             </div></td>
             <template v-else>

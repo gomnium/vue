@@ -14,9 +14,11 @@ export function arrayGridSource(options: {
   fields: Pick<GridField, 'id' | 'label' | 'labelKey' | 'type'>[]
   rows: () => GridRow[]
   quickFilters?: Record<string, 'text' | string[]>
-  actions?: GridAction[]
+  actions?: (GridAction & { permission?: string })[]
+  permissions?: readonly string[]
 }): GridSource {
-  const { id, fields, rows, actions = [] } = options
+  const { id, fields, rows } = options
+  const actions = (options.actions ?? []).filter(action => !action.permission || options.permissions?.includes(action.permission))
   const columns = fields.map(field => {
     const filter = options.quickFilters?.[field.id]
     const column: GridField = { ...field, views: { table: true } }

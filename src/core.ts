@@ -1,6 +1,8 @@
 import type { Client, ClientOptions, RequestOptions, GridSource, GridQuery, Resource, GridSchema, GridPage, GridRow, Placement, GridField, EditMode, Values, Predicate, Session } from './types.js'
 
 export type * from './types.js'
+export { gridPageResource, resolveGridPage } from './gridResource.ts'
+export { projectAssignments } from './assignments.ts'
 
 // The wire client has no Vue dependency. A resource maps named backend routes to HTTP.
 export class ApiError extends Error {
@@ -11,17 +13,18 @@ export class ApiError extends Error {
   }
 }
 
-export function createClient({ fetch: transport = globalThis.fetch, onUnauthorized,
+export function createClient({ fetch: transport = globalThis.fetch, onUnauthorized, sessionEpoch,
   auth = { me: '/api/auth/me', login: '/api/auth/login', logout: '/api/auth/logout' } }: ClientOptions = {}): Client {
   async function request<T>(path: string, { method = 'GET', body, signal }: RequestOptions = {}): Promise<T> {
     if (!/^\/(?!\/)/.test(path) || path.includes('\\')) throw new Error('Expected a same-origin API path')
     const headers: Record<string, string> = { Accept: 'application/json' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const started = sessionEpoch?.()
     const res = await transport(path, { method, credentials: 'same-origin', mode: 'same-origin', cache: 'no-store',
       redirect: 'error', headers, body: JSON.stringify(body), signal })
     if (!res.ok) {
       const error = await res.json().catch(() => ({}))
-      if (res.status === 401 && !signal?.aborted) onUnauthorized?.()
+      if (res.status === 401 && !signal?.aborted && started === sessionEpoch?.()) onUnauthorized?.()
       throw new ApiError(res.status, error?.code || res.statusText)
     }
     return (res.status === 204 ? null : await res.json()) as T
@@ -90,7 +93,7 @@ export function initialDraft(fields: GridField[], record: Values = {}): Values {
 export function writeBody(fields: GridField[], initial: Values, draft: Values, mode: EditMode): Values {
   const pairs = []
   for (const field of fields) {
-    if (field.readOnly || field.primary || !field.views?.[mode]) continue
+    if (field.readOnly || field.disabled || field.primary || !field.views?.[mode]) continue
     const value = draft[field.id]
     if (value === undefined || (mode === 'update' && JSON.stringify(initial[field.id]) === JSON.stringify(value))) continue
     pairs.push([field.writeKey || field.id, value])
@@ -127,6 +130,17 @@ export function displayValue(value: unknown): string {
     return typeof data.name === 'string' ? data.name : ([data.first_name, data.last_name].filter(Boolean).join(' ') || JSON.stringify(value))
   }
   return String(value)
+}
+
+export function displayFieldValue(field: GridField, value: unknown): string {
+  const label = field.relation?.assignment?.labelField
+  if (!label || !value || typeof value !== 'object') return displayValue(value)
+  const data = value as Values
+  if (Array.isArray(data.items)) {
+    const items = data.items.map(item => displayFieldValue(field, item)).join(', ') || '—'
+    return items + (data.hasMore ? ' …' : '')
+  }
+  return typeof data[label] === 'string' ? data[label] : displayValue(value)
 }
 
 const unary = ['isNull', 'isNotNull', 'isEmpty', 'exists', 'notExists']

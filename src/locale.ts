@@ -1,4 +1,4 @@
-import { computed, inject, ref, shallowRef, type App, type InjectionKey } from 'vue'
+import { computed, inject, ref, shallowRef, watch, type App, type InjectionKey, type Ref } from 'vue'
 
 type Data = Record<string, string | number | boolean>
 export type Translate = (key: string | undefined, fallback?: string, data?: Data) => string
@@ -74,3 +74,40 @@ type LocaleService = Omit<ReturnType<typeof createGomniumLocale>, 'install'>
 const localeKey: InjectionKey<LocaleService> = Symbol('gomnium.locale')
 export const useGomniumLocale = () => inject(localeKey, null)
 export const useTranslate = (): Translate => useGomniumLocale()?.t ?? fallbackText
+
+// Hosts can use one verified loader for both public roots. A plain SPA
+// fallback page does not count as a live catalog.
+export function preferLivePublication(load: PublicationLoader, path = 'live/'): PublicationLoader {
+  return async (base, selection, options) => {
+    const live = new URL(path, base)
+    const response = await fetch(new URL('manifest.json', live), {
+      method: 'HEAD', signal: options.signal, cache: 'no-store',
+    })
+    const available = response.ok && response.headers.get('content-type')?.includes('json')
+    return load(available ? live : base, selection, options)
+  }
+}
+
+interface LanguagePack { [key: string]: LanguagePack | string }
+
+// The application supplies the lazy imports so it controls bundle size.
+export function watchLanguagePacks(language: Readonly<Ref<string | undefined>>,
+  locale: { current: Ref<string>; messages: Ref<LanguagePack> },
+  packs: ReadonlyMap<string, () => Promise<LanguagePack>>, fallback = 'en') {
+  const tags = [...packs.keys()]
+  return watch(language, async (selected, _, onCleanup) => {
+    const tag = matchLanguage(tags, [selected ?? fallback], fallback)
+    let active = true
+    onCleanup(() => { active = false })
+    if (!locale.messages.value[tag]) {
+      try {
+        const pack = await packs.get(tag)?.()
+        if (pack) locale.messages.value[tag] = pack
+      } catch {
+        // Keep the last usable component language when a pack is offline.
+        return
+      }
+    }
+    if (active) locale.current.value = tag
+  }, { immediate: true })
+}

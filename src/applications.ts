@@ -1,5 +1,6 @@
-import { computed, watchEffect, ref, onScopeDispose, provide, inject, type InjectionKey, type ComputedRef, type Component, type Ref } from 'vue'
+import { computed, watchEffect, ref, provide, inject, type InjectionKey, type ComputedRef, type Component, type Ref } from 'vue'
 import type { Client, NavigationBadge, NavigationApplication, NavigationEntry, Session } from './types.js'
+import { createNavigationGuard, guardHistory, pushRoute } from './navigationGuard.ts'
 import type { Translate } from './locale.js'
 
 type NavigationBadges = Record<string, NavigationBadge | undefined>
@@ -57,11 +58,8 @@ export function useApplicationHost(installed: ApplicationPlugin[], session: Read
     return url.pathname.replace(/\/$/, '')
   }
   const selection = ref(locationSelection())
-  if (browser) {
-    const restoreRoute = () => { selection.value = locationSelection() }
-    browser.addEventListener('popstate', restoreRoute)
-    onScopeDispose(() => browser.removeEventListener('popstate', restoreRoute))
-  }
+  const navigationGuard = createNavigationGuard()
+  if (browser) guardHistory(browser, navigationGuard, () => { selection.value = locationSelection() })
   const catalog = computed(() => {
     const applications: NavigationApplication[] = [], unavailable: string[] = []
     const pages = new Map<string, { plugin: ApplicationPlugin; page: string; key: string; title: string; path?:string; drawer?:string }>()
@@ -205,7 +203,7 @@ export function useApplicationHost(installed: ApplicationPlugin[], session: Read
     url.pathname = routePath(key)
     url.searchParams.delete('page')
     if (replace) browser.history.replaceState(browser.history.state, '', url)
-    else browser.history.pushState(null, '', url)
+    else pushRoute(browser, url)
   }
   if (browser) watchEffect(() => {
     const page = selected.value
@@ -214,12 +212,15 @@ export function useApplicationHost(installed: ApplicationPlugin[], session: Read
       selection.value = routePath(page.key)
     }
   }, { flush: 'sync' })
-  function select(key: string) {
+  function go(key: string) {
     if (!catalog.value.pages.has(key)) return
     if (key === selected.value?.key && (!browser || browser.location.pathname === routePath(key))) return
     writeRoute(key, false)
     selection.value = browser && !key.includes('/shortcut/') ? routePath(key) : key
     if (browser && !key.includes('/shortcut/') && selected.value?.page.startsWith('grid:')) browser.dispatchEvent(new Event('popstate'))
+  }
+  function select(key: string) {
+    if (catalog.value.pages.has(key)) navigationGuard.request(() => go(key))
   }
   function selectLocal(page: string) { if (current.value) select(current.value.plugin.id + '/' + page) }
   return {
@@ -229,8 +230,8 @@ export function useApplicationHost(installed: ApplicationPlugin[], session: Read
       const owner=current.value?.plugin.id
       if (owner) for (const [page,badge] of Object.entries(values)) badges.value[owner+'/'+page]=badge
     },
-    current, select, selectLocal, reset: () => { selection.value = locationSelection(); badges.value={} }
+    current, select, selectLocal, navigationGuard, reset: () => { navigationGuard.open.value = false; selection.value = locationSelection(); badges.value={} }
   }
 }
 
-export interface ApplicationViewProps { page: string; client: Client; session: Session }
+export interface ApplicationViewProps { application?: string; page: string; client: Client; session: Session }

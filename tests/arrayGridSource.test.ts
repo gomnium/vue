@@ -20,3 +20,13 @@ test('route type and path quick filters apply before pagination', async () => {
   assert.deepEqual(page.rows.map(r => r.key), ['20','22','24','26','28'])
   assert.equal((await source.query({})).pagination.totalRows,30)
 })
+
+test('permission-gated row actions retain their icon only for eligible roles', async () => {
+  const action = { id: 'points', placement: 'row' as const, label: 'Edit points', icon: '$list', enabled: true, permission: 'navigation:edit-points' }
+  for (const permissions of [undefined, [], [action.permission]]) {
+    const source = arrayGridSource({ id: 'drawers', fields: [], rows: () => [], actions: [action], permissions })
+    const expected = permissions?.includes(action.permission) ? [action] : []
+    assert.deepEqual((await source.schema()).actions, expected)
+    assert.deepEqual((await source.query({})).actions, expected)
+  }
+})
